@@ -66,6 +66,8 @@ services:
       <<: *bridge-env
       WORKOS_AUTHKIT_DOMAIN: ${WORKOS_AUTHKIT_DOMAIN}
       MCP_BASE_URL: ${MCP_BASE_URL:-http://localhost:8000}
+      # What the get_admin_url tool replies with.
+      ADMIN_BASE_URL: ${ADMIN_BASE_URL:-http://localhost:8100}
       # No ALLOWED_EMAILS here — the email allowlist lives in the DB, set
       # via the admin UI's Users page. See
       # docs/decisions/0015-email-allowlist-in-db.md.

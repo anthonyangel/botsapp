@@ -224,7 +224,14 @@ async def test_unknown_tool_and_missing_context_fail_closed(middleware, caller):
 
 # ── the real tools ───────────────────────────────────────────────────────────
 
-LOCAL_ONLY = {"list_accounts", "add_tag", "remove_tag", "clear_tags", "get_chat_metadata"}
+LOCAL_ONLY = {
+    "list_accounts",
+    "get_admin_url",
+    "add_tag",
+    "remove_tag",
+    "clear_tags",
+    "get_chat_metadata",
+}
 
 
 async def _real_tools():
