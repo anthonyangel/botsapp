@@ -30,6 +30,7 @@ from botsapp.tools import (
     delete_message,
     disconnect_whatsapp,
     edit_message,
+    get_admin_url,
     get_chat_metadata,
     get_group_info,
     get_media,
@@ -1647,3 +1648,23 @@ async def test_choose_group_falls_back_to_chat_when_a_real_client_cancels(
     assert result.data.status == "cancelled"
     assert [g.jid for g in result.data.candidates] == ["a@g.us", "b@g.us"]
     assert "chat" in result.data.message
+
+
+# ── get_admin_url ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("base", "prefix", "expected"),
+    [
+        ("https://botsapp.fly.dev", "/admin", "https://botsapp.fly.dev/admin"),
+        ("https://botsapp.fly.dev/", "/admin", "https://botsapp.fly.dev/admin"),
+        ("", "", "http://localhost:8100"),
+    ],
+)
+async def test_get_admin_url(
+    monkeypatch: pytest.MonkeyPatch, base: str, prefix: str, expected: str
+):
+    monkeypatch.setenv("ADMIN_BASE_URL", base)
+    monkeypatch.setattr("botsapp.admin.prefix.PREFIX", prefix)
+
+    assert await get_admin_url() == expected

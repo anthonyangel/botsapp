@@ -32,6 +32,7 @@ bridge-specific shape — nothing here branches on which bridge is selected.
 import asyncio
 import logging
 import mimetypes
+import os
 from dataclasses import asdict
 from typing import Any, Literal
 
@@ -48,6 +49,7 @@ from mcp.types import (
 from pydantic import BaseModel, ConfigDict, Field
 
 import botsapp.state as state
+from botsapp.admin.prefix import p as admin_path
 from botsapp.app import OUTBOUND_TAG, mcp
 from botsapp.message_store import ChatNotAllowedError
 from botsapp.object_storage import upload_and_presign
@@ -275,6 +277,19 @@ async def list_accounts() -> list[AccountInfo]:
         ]
     except Exception as exc:
         raise _fail("list_accounts", exc) from exc
+
+
+@mcp.tool(title="Get admin URL", tags={"account", "local"}, annotations=_READ_LOCAL)
+async def get_admin_url() -> str:
+    """Get the web address of the admin UI.
+
+    That is where the owner pairs WhatsApp by QR code, chooses which chats are
+    visible here and manages users. Use it when asked for the admin URL, or to
+    point someone there when a chat they expect is not visible. Opening it
+    requires signing in.
+    """
+    base = os.environ.get("ADMIN_BASE_URL", "").strip() or "http://localhost:8100"
+    return base.rstrip("/") + admin_path("")
 
 
 # ── Read tools (query chat/message history) ──────────────────────────────────
