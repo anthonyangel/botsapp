@@ -236,8 +236,14 @@ def _page(title: str, body: str, bridge_name: str = "") -> str:
         if bridge_name
         else ""
     )
+    # `wa-cloak` on <html> (Web Awesome's own FOUCE utility) keeps the page at
+    # opacity 0 while any custom element is still undefined, capped at 2s. Without
+    # it every navigation paints the raw markup first (header, nav and main stacked
+    # unstyled) and then snaps into <wa-page>'s layout once the loader upgrades it.
+    # A cloaked page has no contentful paint, so Chrome keeps showing the previous
+    # page until this one is ready instead of flashing.
     return f"""<!DOCTYPE html>
-<html lang="en" class="wa-theme-default wa-palette-default wa-light">
+<html lang="en" class="wa-cloak wa-theme-default wa-palette-default wa-light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
