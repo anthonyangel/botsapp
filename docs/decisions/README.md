@@ -39,6 +39,7 @@ Lightweight architecture-decision records for `botsapp`. Read in order — each 
 - [0035 — ElevenLabs Scribe replaces OpenAI whisper-1 for voice-note transcription](0035-elevenlabs-scribe-as-a-free-tier-transcription-backend.md) *(supersedes 0014's provider choice only; opt-in and fail-silent rules unchanged)*
 - [0036 — Self-host per person: single-tenant is the portable shape; WorkOS stays the default login behind a narrow seam](0036-self-host-per-person-and-the-auth-seam.md) *(extends 0025/0026; no behaviour change to the multi-tenant path)*
 - [0037 — Admin session is WorkOS's sealed session, and sign-out ends it at WorkOS](0037-admin-session-workos-sealed-session.md) *(supersedes 0026's email-only session cookie; the authn/authz split stands)*
+- [0038 — Renovate platform-automerges dev tooling and GitHub Actions minor/patch bumps; CI is a required check on `main`](0038-renovate-automerge-dev-tooling-and-actions.md) *(changes the no-automerge parts of 0020 and the dev-tooling grouping in 0022)*
 
 This log exists because the project's first build (WuzAPI + a hand-rolled server, full write access, no auth) silently diverged from an earlier plan (WAHA, native read-only MCP) with nothing recorded about why. Add a new numbered entry here for the next architectural pivot instead of letting it happen unrecorded again — supersede old records explicitly (name which parts, as 0010/0011/0013 do above) rather than editing or deleting them.
 

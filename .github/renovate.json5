@@ -21,6 +21,11 @@
   prConcurrentLimit: 5,
   prHourlyLimit: 4,
   rebaseWhen: 'conflicted',
+  // Automerge (only where a packageRule opts in) goes through GitHub's native
+  // auto-merge: Renovate enables it on the PR and GitHub merges once the
+  // required "lint, typecheck, test" check on main passes. See 0038.
+  platformAutomerge: true,
+  automergeType: 'pr',
   logLevelRemap: [
     {
       matchMessage: '/^(Could not ensure issue|Error updating branch|Error updating PR|Error ensuring comment)/',
@@ -73,11 +78,30 @@
   ],
   packageRules: [
     {
-      description: 'GitHub Actions: one PR for all action bumps',
+      description: 'GitHub Actions: one PR for all minor/patch/digest bumps, platform-automerged once CI ("lint, typecheck, test", required on main) passes',
       matchManagers: [
         'github-actions',
       ],
       groupName: 'GitHub Actions',
+      addLabels: [
+        'ci',
+      ],
+      matchUpdateTypes: [
+        'minor',
+        'patch',
+        'digest',
+      ],
+      automerge: true,
+    },
+    {
+      description: 'GitHub Actions: majors in their own group, reviewed by hand',
+      matchManagers: [
+        'github-actions',
+      ],
+      matchUpdateTypes: [
+        'major',
+      ],
+      groupName: 'GitHub Actions (major)',
       addLabels: [
         'ci',
       ],
@@ -95,6 +119,25 @@
       addLabels: [
         'python',
       ],
+    },
+    {
+      description: 'Python dev tooling (the [project.optional-dependencies] dev extra: pytest*, ruff, ty, aresponses): minor and patch split out of the runtime group and platform-automerged once CI passes',
+      matchManagers: [
+        'pep621',
+      ],
+      matchDepTypes: [
+        'project.optional-dependencies',
+        'dependency-groups',
+      ],
+      matchUpdateTypes: [
+        'minor',
+        'patch',
+      ],
+      groupName: 'Python dev tooling',
+      addLabels: [
+        'python',
+      ],
+      automerge: true,
     },
     {
       description: 'Python: majors get their own PR each (never batched)',
