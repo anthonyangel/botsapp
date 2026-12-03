@@ -37,8 +37,12 @@ async def connect_or_get_status(bridge: Bridge) -> SessionStatus:
     # not if the status check itself already reported a problem (e.g.
     # unreachable, token rejected). Retrying connect on top of a known
     # error is more likely to compound it than fix it; the caller should
-    # see the error and decide whether to retry.
-    if not status.connected and not status.logged_in and not status.qr_code and not status.errors:
+    # see the error and decide whether to retry. A failed session is the
+    # exception: its error is the session's own (e.g. WhatsApp rejected the
+    # saved login), the bridge itself is fine, and reconnecting is exactly
+    # what the user clicked Connect to try.
+    nothing_going_on = not status.connected and not status.logged_in and not status.qr_code
+    if nothing_going_on and (status.failed or not status.errors):
         status = await bridge.connect()
 
     if not status.logged_in and not status.qr_code and not status.errors:

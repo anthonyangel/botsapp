@@ -39,11 +39,24 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import aiohttp
 
-from botsapp.bridge import ContactInfo, GroupInfo, LabelInfo, SendResult, SessionStatus
+from botsapp.bridge import (
+    ContactInfo,
+    GroupInfo,
+    LabelInfo,
+    PairingError,
+    SendResult,
+    SessionStatus,
+)
 
 logger = logging.getLogger(__name__)
 
 _WAHA_SUFFIX = "@c.us"
+
+# request_pairing_code() polls this often, this many times, for a (re)started
+# session to reach SCAN_QR_CODE — the only state WAHA accepts a code request in.
+# Module-level so tests can shrink the wait.
+_PAIRING_POLL_SECONDS = 1.0
+_PAIRING_POLL_TRIES = 20
 _CANONICAL_SUFFIX = "@s.whatsapp.net"
 
 # A WAHA message id is whatsapp-web.js's own serialized message-key string:
@@ -382,6 +395,62 @@ class WAHAClient:
         # (session.py) re-polls anyway.
         return await self.get_session_status()
 
+    async def request_pairing_code(self, phone: str) -> str:
+        """Link by phone number instead of QR (WAHA ``auth/request-code``).
+
+        Always (re)starts the session first: WAHA only accepts a code request
+        in SCAN_QR_CODE, and the code is only good while that pairing window
+        (roughly two and a half minutes from session start, which a code
+        request does not extend) is still open — so restarting hands the user
+        the whole window rather than whatever is left of one a QR panel had
+        been sitting on. A session that comes back FAILED from the restart
+        holds a saved login WhatsApp no longer accepts; only deleting the
+        session (Force re-pair) clears that, so say so rather than retrying.
+        """
+        try:
+            existing = await self._get(f"/api/sessions/{self._session_name}")
+        except RuntimeError as exc:
+            if "404" not in str(exc):
+                raise PairingError(f"Couldn't read the WhatsApp session: {exc}") from exc
+            existing = None
+        if existing and existing.get("status") == "WORKING":
+            raise PairingError("This account is already connected; disconnect it first.")
+
+        try:
+            if existing is None:
+                await self._post("/api/sessions", self._new_session_payload(start=True))
+            else:
+                await self._post(f"/api/sessions/{self._session_name}/restart", {})
+        except Exception as exc:
+            raise PairingError(f"Couldn't start the WhatsApp session: {exc}") from exc
+
+        for _ in range(_PAIRING_POLL_TRIES):
+            await asyncio.sleep(_PAIRING_POLL_SECONDS)
+            try:
+                status = (await self._get(f"/api/sessions/{self._session_name}")).get("status")
+            except Exception:
+                continue
+            if status == "SCAN_QR_CODE":
+                break
+            if status == "FAILED":
+                raise PairingError(
+                    "WhatsApp rejected this session's saved login. "
+                    "Use Force re-pair to clear it, then try again."
+                )
+        else:
+            raise PairingError("The WhatsApp session didn't become ready to link; try again.")
+
+        try:
+            data = await self._post(
+                f"/api/{self._session_name}/auth/request-code", {"phoneNumber": phone}
+            )
+        except Exception as exc:
+            raise PairingError(f"WhatsApp didn't issue a pairing code: {exc}") from exc
+        code = data.get("code") if isinstance(data, dict) else None
+        if not code:
+            raise PairingError("WhatsApp didn't issue a pairing code; try again.")
+        return str(code)
+
     async def disconnect(self) -> SendResult:
         # /logout deregisters the session from WhatsApp's servers gracefully,
         # but blocks until the browser job finishes — up to 60 s when Chromium
@@ -420,6 +489,7 @@ class WAHAClient:
             jid=_from_waha_jid(me_id) if me_id else None,
             name=me.get("pushName"),
             errors=[error] if waha_status == "FAILED" and error else [],
+            failed=waha_status == "FAILED",
         )
 
     # ── Messaging (bridge.Bridge) ───────────────────────────────────────

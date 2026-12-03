@@ -10,15 +10,18 @@ injecting mocks into botsapp.state / admin.app._raw_store directly —
 the same pattern conftest.py uses for the MCP server's own tools.
 """
 
+import dataclasses
+import logging
 from unittest.mock import AsyncMock
 
 import pytest
 from starlette.testclient import TestClient
 
+import botsapp.admin.accounts as accounts_module
 import botsapp.admin.app as admin_app
 import botsapp.admin.auth as admin_auth
 import botsapp.state as state
-from botsapp.bridge import ContactInfo, GroupInfo, LabelInfo, SessionStatus
+from botsapp.bridge import ContactInfo, GroupInfo, LabelInfo, PairingError, SessionStatus
 from botsapp.db import DatabaseManager
 
 _LOGGED_IN_STATUS = SessionStatus(
@@ -459,3 +462,157 @@ def test_label_errors_do_not_break_the_chats_page(client):
     client.bridge.list_labels.side_effect = RuntimeError("boom")
     client.bridge.get_chats.return_value = [{"jid": "155@s.whatsapp.net", "name": "Bob"}]
     assert client.get("/chats").status_code == 200
+
+
+# ── recovering a failed session, phone-number pairing, audit log ─────────────
+
+
+def test_failed_session_offers_connect_force_repair_and_phone_linking(client):
+    # A FAILED session (e.g. WhatsApp rejected its saved login) used to fall
+    # into the "Can't reach the bridge" panel when WAHA attached an error, or
+    # the plain "Not connected" one otherwise — neither offered Force re-pair,
+    # the only way out of a login WhatsApp will 401 on every reconnect.
+    client.bridge.get_session_status.return_value = SessionStatus(
+        connected=False, failed=True, errors=["Connection Failure"]
+    )
+    page = client.get("/").text
+    assert "Connection failed" in page
+    assert "Can't reach the bridge" not in page
+    assert "Connection Failure" in page
+    assert 'action="/accounts/default/session/connect"' in page
+    assert 'action="/accounts/default/session/reset"' in page
+    assert 'action="/accounts/default/session/pairing-code"' in page
+
+
+def test_unreachable_bridge_still_reads_as_unreachable(client):
+    client.bridge.get_session_status.return_value = SessionStatus(errors=["Cannot reach WAHA"])
+    page = client.get("/").text
+    assert "Can't reach the bridge" in page
+    assert "session/reset" not in page
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        SessionStatus(connected=False, logged_in=False),
+        SessionStatus(connected=True, logged_in=False, qr_code="data:image/png;base64,AAAA"),
+    ],
+    ids=["not-connected", "waiting-for-qr"],
+)
+def test_phone_linking_is_offered_whenever_not_yet_linked(client, status):
+    client.bridge.get_session_status.return_value = status
+    page = client.get("/").text
+    assert "Link with phone number instead" in page
+    assert "session/reset" not in page  # nothing saved to clear yet
+
+
+def test_connected_session_has_no_phone_linking_form(client):
+    page = client.get("/").text
+    assert "session/reset" in page and "session/disconnect" in page
+    assert "session/pairing-code" not in page
+
+
+def test_connect_retries_a_failed_session_even_with_an_error_attached(client):
+    client.bridge.get_session_status.return_value = SessionStatus(
+        connected=False, failed=True, errors=["Connection Failure"]
+    )
+    client.bridge.connect.return_value = SessionStatus(connected=True, qr_code="x")
+    client.post("/accounts/default/session/connect", follow_redirects=False)
+    client.bridge.connect.assert_awaited_once()
+
+
+def test_connect_does_not_retry_when_the_bridge_is_unreachable(client):
+    client.bridge.get_session_status.return_value = SessionStatus(errors=["Cannot reach WAHA"])
+    client.post("/accounts/default/session/connect", follow_redirects=False)
+    client.bridge.connect.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("typed", "sent"),
+    [
+        ("+972 58-123 4567", "972581234567"),
+        ("00972581234567", "972581234567"),
+        ("972 (58) 123 4567", "972581234567"),
+        ("+44 7911 123456", "447911123456"),
+    ],
+)
+def test_pairing_code_shows_the_code_for_a_normalised_number(client, typed, sent):
+    client.bridge.request_pairing_code.return_value = "ABCD-1234"
+    r = client.post(
+        "/accounts/default/session/pairing-code", data={"phone": typed}, follow_redirects=False
+    )
+    assert r.status_code == 303
+    client.bridge.request_pairing_code.assert_awaited_once_with(sent)
+    # The access log records full URLs: neither the code nor the number may be in it.
+    location = r.headers["location"]
+    assert "ABCD-1234" not in location and sent not in location and sent[-4:] not in location
+    page = client.get(location).text
+    assert "ABCD-1234" in page and f"ending {sent[-4:]}" in page
+    assert sent not in page  # only the last digits are echoed back
+
+
+def test_pairing_code_notice_is_only_for_its_requester_and_expires(client, monkeypatch):
+    client.bridge.request_pairing_code.return_value = "ABCD-1234"
+    location = client.post(
+        "/accounts/default/session/pairing-code",
+        data={"phone": "+972581234567"},
+        follow_redirects=False,
+    ).headers["location"]
+    assert "ABCD-1234" in client.get(location).text
+    assert "ABCD-1234" in client.get(location).text  # survives the QR card's own reload
+
+    other = {"email": "other@example.com", "is_admin": True}
+    assert admin_auth.config is not None
+    with monkeypatch.context() as m:
+        m.setattr(
+            admin_auth, "config", dataclasses.replace(admin_auth.config, dev_user=other["email"])
+        )
+        m.setattr(state.db, "get_user", AsyncMock(return_value=other))
+        assert "ABCD-1234" not in client.get(location).text
+
+    monkeypatch.setattr(accounts_module.time, "monotonic", lambda: float("inf"))
+    assert "ABCD-1234" not in client.get(location).text
+
+
+@pytest.mark.parametrize("typed", ["", "058 123 4567", "12345", "not a number"])
+def test_pairing_code_refuses_a_number_without_a_country_code(client, typed):
+    r = client.post(
+        "/accounts/default/session/pairing-code", data={"phone": typed}, follow_redirects=False
+    )
+    assert "error=" in r.headers["location"]
+    client.bridge.request_pairing_code.assert_not_awaited()
+
+
+def test_pairing_code_failure_is_shown_as_is(client):
+    client.bridge.request_pairing_code.side_effect = PairingError("Use Force re-pair first.")
+    r = client.post(
+        "/accounts/default/session/pairing-code",
+        data={"phone": "+972581234567"},
+        follow_redirects=False,
+    )
+    assert "Use Force re-pair first." in client.get(r.headers["location"]).text
+
+
+def test_pairing_actions_are_audit_logged_with_who_did_them(client, caplog):
+    caplog.set_level(logging.INFO, logger="botsapp.admin.accounts")
+    client.bridge.request_pairing_code.return_value = "ABCD-1234"
+    client.post("/accounts/default/session/reset", follow_redirects=False)
+    client.post(
+        "/accounts/default/session/pairing-code",
+        data={"phone": "+972581234567"},
+        follow_redirects=False,
+    )
+    lines = [r.getMessage() for r in caplog.records]
+    assert "admin force re-pair on account default by admin@example.com" in lines
+    assert any(
+        line.startswith("admin pairing code on account default by admin@example.com")
+        and "4567" in line
+        and "972581234567" not in line  # only the last digits, not the whole number
+        for line in lines
+    )
+
+
+def test_force_repair_reports_a_failed_delete(client):
+    client.bridge.delete_session.side_effect = RuntimeError("WAHA DELETE → 500")
+    r = client.post("/accounts/default/session/reset", follow_redirects=False)
+    assert "error=" in r.headers["location"]

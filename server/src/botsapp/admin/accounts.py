@@ -4,7 +4,7 @@ accounts, who may use them, and live pairing for each.
 
 * Admins create and delete accounts (and so their WAHA sessions); every
   account's owner, or an admin, sees and drives its live pairing state
-  (Connect/QR/Disconnect/Force re-pair) right on its own card — no separate
+  (Connect/QR/phone-number code/Disconnect/Force re-pair) right on its own card — no separate
   "select an account, then go to a Session page" step (0029: Session and
   Accounts were two pages with the same "whose WhatsApp is this and is it
   connected" content; merged into one).
@@ -27,10 +27,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
+import time
 from dataclasses import asdict
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
+import phonenumbers
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
@@ -40,7 +43,7 @@ from botsapp.admin.account_setup import AccountSetupError, valid_account_id
 from botsapp.admin.account_setup import create_account as setup_account
 from botsapp.admin.prefix import p
 from botsapp.admin.users import _back, _form_text, live_admin_check
-from botsapp.bridge import SessionStatus
+from botsapp.bridge import PairingError, SessionStatus
 from botsapp.key_manager import KeyManagerError, describe_drift, drift_from_policy
 from botsapp.session import connect_or_get_status, get_status
 from botsapp.waha_client import WAHAClient
@@ -61,6 +64,63 @@ def _ok(text: str) -> RedirectResponse:
 async def accounts_redirect(_request: Request) -> Response:
     """The old standalone Accounts page lives on as / (0029)."""
     return RedirectResponse(url=p("/"), status_code=308)
+
+
+def _audit(request: Request, action: str, account_id: str, detail: str = "") -> None:
+    """One INFO line per pairing action, naming who did it: Force re-pair
+    unlinks the phone from WhatsApp, and without this the logs show only that
+    *someone* did."""
+    who = request.state.user["email"]
+    logger.info(
+        "admin %s on account %s by %s%s", action, account_id, who, f" ({detail})" if detail else ""
+    )
+
+
+def _phone_digits(raw: str) -> str | None:
+    """A phone number as WAHA wants it (E.164 digits, no "+"), or None if it
+    isn't a possible number. Needs the country code — given as +, 00, or just
+    the leading digits — since there's no sensible default region to assume."""
+    text = raw.strip()
+    if text.startswith("00"):
+        text = text[2:]
+    if not text.startswith("+"):
+        text = f"+{text}"
+    try:
+        parsed = phonenumbers.parse(text, None)
+    except phonenumbers.NumberParseException:
+        return None
+    if not phonenumbers.is_possible_number(parsed):
+        return None
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164).lstrip("+")
+
+
+# A pairing code's notice is kept here, not in the redirect URL: the access log
+# records every request's full URL, so a ``?notice=…`` carrying the code and
+# phone number would land in the logs. The URL carries only an opaque token.
+# Kept for the code's own lifetime (WAHA's pairing window) and not popped on
+# first view: the QR card reloads the page by itself, and the code must still be
+# on screen afterwards. In-process memory is enough: one admin-ui process, and a
+# lost entry only means asking for another code.
+_PAIRING_NOTICE_SECONDS = 180
+_pairing_notices: dict[str, tuple[str, str, float]] = {}
+
+
+def _put_pairing_notice(email: str, message: str) -> str:
+    now = time.monotonic()
+    for token in [t for t, (_e, _m, exp) in _pairing_notices.items() if exp <= now]:
+        del _pairing_notices[token]
+    token = secrets.token_urlsafe(16)
+    _pairing_notices[token] = (email, message, now + _PAIRING_NOTICE_SECONDS)
+    return token
+
+
+def _pairing_notice(token: str, email: str) -> str:
+    """The stored notice for ``token`` if it's still live and belongs to the
+    caller (a token shared or leaked to someone else shows them nothing)."""
+    entry = _pairing_notices.get(token)
+    if entry is None or entry[0] != email or entry[2] <= time.monotonic():
+        return ""
+    return entry[1]
 
 
 async def _bridge_for(account_id: str) -> WAHAClient:
@@ -117,7 +177,10 @@ async def session_index(request: Request) -> Response:
             users=users,
             is_admin=is_admin,
             current=request.state.account or "",
-            notice=request.query_params.get("notice", ""),
+            notice=(
+                _pairing_notice(request.query_params.get("pairing", ""), email)
+                or request.query_params.get("notice", "")
+            ),
             error=request.query_params.get("error", ""),
         )
     )
@@ -130,6 +193,7 @@ async def session_connect(request: Request) -> Response:
     account = await _manageable(request)
     if isinstance(account, Response):
         return account
+    _audit(request, "connect", account["id"])
     await connect_or_get_status(await _bridge_for(account["id"]))
     return RedirectResponse(url=_BACK, status_code=303)
 
@@ -141,15 +205,18 @@ async def session_disconnect(request: Request) -> Response:
     account = await _manageable(request)
     if isinstance(account, Response):
         return account
-    await (await _bridge_for(account["id"])).disconnect()
+    result = await (await _bridge_for(account["id"])).disconnect()
+    _audit(request, "disconnect", account["id"], result.details)
     return RedirectResponse(url=_BACK, status_code=303)
 
 
 async def session_reset(request: Request) -> Response:
     """Nuclear option: delete the WAHA session entirely (removes all
     persisted auth material). Use this when logout alone isn't enough to
-    escape a stuck WORKING state. After deletion, Connect WhatsApp will
-    create a fresh session and show a new QR code.
+    escape a stuck WORKING state, or when a FAILED session holds a saved
+    login WhatsApp no longer accepts (every reconnect retries it and gets
+    401). After deletion, Connect WhatsApp will create a fresh session and
+    show a new QR code. Unlinks the device from the phone if it was linked.
 
     Named ``reset``, not ``delete`` — ``/accounts/{id}/session/delete``
     would otherwise end in ``/delete`` and collide with _policy's
@@ -158,11 +225,46 @@ async def session_reset(request: Request) -> Response:
     account = await _manageable(request)
     if isinstance(account, Response):
         return account
+    _audit(request, "force re-pair", account["id"])
     try:
         await (await _bridge_for(account["id"])).delete_session()
     except Exception as exc:
         logger.warning("session reset failed for %s: %s", account["id"], exc)
-    return RedirectResponse(url=_BACK, status_code=303)
+        return _err(f"Couldn't reset the WhatsApp session: {exc}")
+    return _ok("Session cleared. Connect WhatsApp, or link with a phone number, to pair again.")
+
+
+async def session_pairing_code(request: Request) -> Response:
+    """Link by phone number: (re)start the session and show the code the
+    phone enters under Linked devices → Link with phone number instead (see
+    WAHAClient.request_pairing_code for why it restarts first). The code is
+    shown in the page's notice via ``_pairing_notices`` (never in the URL);
+    it is single-use and expires with WAHA's pairing window, a couple of
+    minutes later."""
+    account = await _manageable(request)
+    if isinstance(account, Response):
+        return account
+    phone = _phone_digits(_form_text(await request.form(), "phone"))
+    if phone is None:
+        return _err(
+            "Enter the phone number with its country code, e.g. 972 58 123 4567 (no leading 0)."
+        )
+    _audit(request, "pairing code", account["id"], f"phone ending {phone[-4:]}")
+    try:
+        code = await (await _bridge_for(account["id"])).request_pairing_code(phone)
+    except PairingError as exc:
+        return _err(str(exc))
+    except Exception as exc:
+        logger.warning("pairing code for %s failed: %s", account["id"], exc)
+        return _err(f"Couldn't get a pairing code: {exc}")
+    message = (
+        f"Pairing code for the number ending {phone[-4:]}: {code}. On that phone open "
+        "WhatsApp → Settings → Linked devices → Link a device → Link with phone number "
+        "instead, and enter it within about two minutes. This page updates once the phone "
+        "is linked."
+    )
+    token = _put_pairing_notice(request.state.user["email"], message)
+    return RedirectResponse(url=f"{_BACK}?{urlencode({'pairing': token})}", status_code=303)
 
 
 async def session_status_json(request: Request) -> Response:
