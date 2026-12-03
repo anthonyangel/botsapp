@@ -10,12 +10,14 @@ injecting mocks into botsapp.state / admin.app._raw_store directly —
 the same pattern conftest.py uses for the MCP server's own tools.
 """
 
+import dataclasses
 import logging
 from unittest.mock import AsyncMock
 
 import pytest
 from starlette.testclient import TestClient
 
+import botsapp.admin.accounts as accounts_module
 import botsapp.admin.app as admin_app
 import botsapp.admin.auth as admin_auth
 import botsapp.state as state
@@ -541,7 +543,35 @@ def test_pairing_code_shows_the_code_for_a_normalised_number(client, typed, sent
     )
     assert r.status_code == 303
     client.bridge.request_pairing_code.assert_awaited_once_with(sent)
-    assert "ABCD-1234" in client.get(r.headers["location"]).text
+    # The access log records full URLs: neither the code nor the number may be in it.
+    location = r.headers["location"]
+    assert "ABCD-1234" not in location and sent not in location and sent[-4:] not in location
+    page = client.get(location).text
+    assert "ABCD-1234" in page and f"ending {sent[-4:]}" in page
+    assert sent not in page  # only the last digits are echoed back
+
+
+def test_pairing_code_notice_is_only_for_its_requester_and_expires(client, monkeypatch):
+    client.bridge.request_pairing_code.return_value = "ABCD-1234"
+    location = client.post(
+        "/accounts/default/session/pairing-code",
+        data={"phone": "+972581234567"},
+        follow_redirects=False,
+    ).headers["location"]
+    assert "ABCD-1234" in client.get(location).text
+    assert "ABCD-1234" in client.get(location).text  # survives the QR card's own reload
+
+    other = {"email": "other@example.com", "is_admin": True}
+    assert admin_auth.config is not None
+    with monkeypatch.context() as m:
+        m.setattr(
+            admin_auth, "config", dataclasses.replace(admin_auth.config, dev_user=other["email"])
+        )
+        m.setattr(state.db, "get_user", AsyncMock(return_value=other))
+        assert "ABCD-1234" not in client.get(location).text
+
+    monkeypatch.setattr(accounts_module.time, "monotonic", lambda: float("inf"))
+    assert "ABCD-1234" not in client.get(location).text
 
 
 @pytest.mark.parametrize("typed", ["", "058 123 4567", "12345", "not a number"])

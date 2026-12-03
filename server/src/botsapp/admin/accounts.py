@@ -27,9 +27,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
+import time
 from dataclasses import asdict
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import phonenumbers
 from starlette.requests import Request
@@ -92,6 +94,35 @@ def _phone_digits(raw: str) -> str | None:
     return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164).lstrip("+")
 
 
+# A pairing code's notice is kept here, not in the redirect URL: the access log
+# records every request's full URL, so a ``?notice=…`` carrying the code and
+# phone number would land in the logs. The URL carries only an opaque token.
+# Kept for the code's own lifetime (WAHA's pairing window) and not popped on
+# first view: the QR card reloads the page by itself, and the code must still be
+# on screen afterwards. In-process memory is enough: one admin-ui process, and a
+# lost entry only means asking for another code.
+_PAIRING_NOTICE_SECONDS = 180
+_pairing_notices: dict[str, tuple[str, str, float]] = {}
+
+
+def _put_pairing_notice(email: str, message: str) -> str:
+    now = time.monotonic()
+    for token in [t for t, (_e, _m, exp) in _pairing_notices.items() if exp <= now]:
+        del _pairing_notices[token]
+    token = secrets.token_urlsafe(16)
+    _pairing_notices[token] = (email, message, now + _PAIRING_NOTICE_SECONDS)
+    return token
+
+
+def _pairing_notice(token: str, email: str) -> str:
+    """The stored notice for ``token`` if it's still live and belongs to the
+    caller (a token shared or leaked to someone else shows them nothing)."""
+    entry = _pairing_notices.get(token)
+    if entry is None or entry[0] != email or entry[2] <= time.monotonic():
+        return ""
+    return entry[1]
+
+
 async def _bridge_for(account_id: str) -> WAHAClient:
     assert state.registry is not None
     return await state.registry.for_account(account_id, purpose="admin")
@@ -146,7 +177,10 @@ async def session_index(request: Request) -> Response:
             users=users,
             is_admin=is_admin,
             current=request.state.account or "",
-            notice=request.query_params.get("notice", ""),
+            notice=(
+                _pairing_notice(request.query_params.get("pairing", ""), email)
+                or request.query_params.get("notice", "")
+            ),
             error=request.query_params.get("error", ""),
         )
     )
@@ -204,8 +238,9 @@ async def session_pairing_code(request: Request) -> Response:
     """Link by phone number: (re)start the session and show the code the
     phone enters under Linked devices → Link with phone number instead (see
     WAHAClient.request_pairing_code for why it restarts first). The code is
-    shown in the page's notice; it is single-use and expires with WAHA's
-    pairing window, a couple of minutes later."""
+    shown in the page's notice via ``_pairing_notices`` (never in the URL);
+    it is single-use and expires with WAHA's pairing window, a couple of
+    minutes later."""
     account = await _manageable(request)
     if isinstance(account, Response):
         return account
@@ -222,11 +257,14 @@ async def session_pairing_code(request: Request) -> Response:
     except Exception as exc:
         logger.warning("pairing code for %s failed: %s", account["id"], exc)
         return _err(f"Couldn't get a pairing code: {exc}")
-    return _ok(
-        f"Pairing code for +{phone}: {code}. On that phone open WhatsApp → Settings → "
-        "Linked devices → Link a device → Link with phone number instead, and enter it "
-        "within about two minutes. This page updates once the phone is linked."
+    message = (
+        f"Pairing code for the number ending {phone[-4:]}: {code}. On that phone open "
+        "WhatsApp → Settings → Linked devices → Link a device → Link with phone number "
+        "instead, and enter it within about two minutes. This page updates once the phone "
+        "is linked."
     )
+    token = _put_pairing_notice(request.state.user["email"], message)
+    return RedirectResponse(url=f"{_BACK}?{urlencode({'pairing': token})}", status_code=303)
 
 
 async def session_status_json(request: Request) -> Response:
