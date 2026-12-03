@@ -316,7 +316,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.34" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.6" },
     { name = "starlette", specifier = ">=1.10.0" },
-    { name = "ty", marker = "extra == 'dev'", specifier = ">=0.0.115" },
+    { name = "ty", marker = "extra == 'dev'", specifier = ">=1.1.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
     { name = "workos", specifier = ">=10.9.0" },
 ]
