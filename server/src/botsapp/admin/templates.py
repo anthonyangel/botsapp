@@ -36,6 +36,15 @@ _EXTRA_CSS = """
   main h2 { font-size: var(--wa-font-size-l); margin: 0; }
   wa-page[view='mobile'] main { padding: var(--wa-space-m); }
   .nav-link[aria-current='page'] { font-weight: var(--wa-font-weight-bold); }
+  header[slot='header'] { width: 100%; }
+  /* wa-dropdown is display: contents, so the wrapper does the pushing. */
+  .account-menu-wrap { margin-inline-start: auto; }
+  .account-menu > wa-button::part(base) { padding: 0; height: auto; }
+  .account-menu wa-avatar { --size: 2.25rem; }
+  .account-menu .who { padding: var(--wa-space-xs) var(--wa-space-m); line-height: 1.3; }
+  .account-menu .who small { display: block; color: var(--wa-color-text-quiet); }
+  .profile-head wa-avatar { --size: 4rem; }
+  .mcp-url { word-break: break-all; }
   /* Sign out is a POST (0037), so a button made to look like the nav links. */
   .sign-out-form { margin: 0; }
   button.nav-link { all: unset; cursor: pointer; color: var(--wa-color-text-link);
@@ -96,6 +105,9 @@ class NavContext:
     each page function growing parameters. The default shows everything."""
 
     email: str = ""
+    # Display only, from WorkOS (admin/auth.py ``_profile_of``): may be empty.
+    name: str = ""
+    picture: str = ""
     is_admin: bool = True
     accounts: tuple[tuple[str, str], ...] = ()  # (id, label) the user can select
     account: str = ""
@@ -201,7 +213,6 @@ def _nav_html(active: str = "") -> str:
             f'<a class="nav-link" data-drawer="close"{current} href="{p(path)}">'
             f"{html.escape(title)}</a>"
         )
-    links.append(_sign_out_form())
     switcher = ""
     if len(ctx.accounts) > 1:
         options = "".join(
@@ -243,6 +254,7 @@ def _page(title: str, body: str, bridge_name: str = "") -> str:
       </wa-button>
       <strong>WhatsApp Admin</strong>
       {bridge_badge}
+      {_account_menu()}
     </header>
     <nav slot="navigation" class="wa-stack wa-gap-s">{_nav_html(title)}</nav>
     <main class="wa-stack wa-gap-l">
@@ -252,6 +264,136 @@ def _page(title: str, body: str, bridge_name: str = "") -> str:
   </wa-page>
 </body>
 </html>"""
+
+
+def initials(name: str, email: str) -> str:
+    """Up to two letters for an avatar: first and last word of the name, else
+    the first letter of the email."""
+    words = [w for w in name.split() if w[:1].isalpha()]
+    if words:
+        picked = words[0][0] + (words[-1][0] if len(words) > 1 else "")
+    else:
+        picked = next((c for c in email if c.isalnum()), "")
+    return picked.upper()
+
+
+def user_avatar(name: str, email: str, picture: str) -> str:
+    """The signed-in person's avatar: photo if any, else initials (wa-avatar
+    falls back to the initials if the photo fails to load)."""
+    label = html.escape(f"{name or email}", quote=True)
+    image = f' image="{html.escape(picture, quote=True)}"' if picture else ""
+    return (
+        f'<wa-avatar{image} initials="{html.escape(initials(name, email), quote=True)}"'
+        f' label="{label}"></wa-avatar>'
+    )
+
+
+def _account_menu() -> str:
+    """The avatar in the header's corner: who you are, a link to /me, and
+    sign-out. Empty on pages nobody is signed in to (signed-out, denied)."""
+    ctx = nav.get()
+    if not ctx.email:
+        return ""
+    role = "Admin" if ctx.is_admin else "Member"
+    who = (
+        f"<strong>{html.escape(ctx.name)}</strong><small>{html.escape(ctx.email)}</small>"
+        if ctx.name
+        else f"<strong>{html.escape(ctx.email)}</strong>"
+    )
+    # Sign out must stay a POST (0037): the item submits this hidden form.
+    return f"""<div class="account-menu-wrap"><wa-dropdown class="account-menu"
+        placement="bottom-end">
+        <wa-button slot="trigger" appearance="plain" pill aria-label="Account menu">
+          {user_avatar(ctx.name, ctx.email, ctx.picture)}
+        </wa-button>
+        <div class="who">{who}<small>{role}</small></div>
+        <wa-divider></wa-divider>
+        <wa-dropdown-item href="{p("/me")}">
+          <wa-icon slot="icon" name="user"></wa-icon>Profile &amp; MCP setup
+        </wa-dropdown-item>
+        <wa-dropdown-item value="sign-out">
+          <wa-icon slot="icon" name="right-from-bracket"></wa-icon>Sign out
+        </wa-dropdown-item>
+      </wa-dropdown></div>
+      <form id="sign-out-form" method="post" action="{p("/logout")}" hidden></form>
+      <script>
+        document.querySelector('.account-menu').addEventListener('wa-select', (e) => {{
+          if (e.detail.item.value === 'sign-out') document.getElementById('sign-out-form').submit();
+        }});
+      </script>"""
+
+
+def me_page(
+    owned: list[tuple[str, str]],
+    shared: list[tuple[str, str, str]],
+    mcp_url: str,
+) -> str:
+    """``/me``: who you are as botsapp sees it, the WhatsApp accounts you
+    hold, and how to connect Claude. Name and photo are WorkOS's and are
+    edited there (through the sign-in provider), not here."""
+    ctx = nav.get()
+    role = (
+        "Admin: you can manage users and every account."
+        if ctx.is_admin
+        else "Member: you see the accounts you own or that were shared with you."
+    )
+    name = f"<strong>{html.escape(ctx.name)}</strong>" if ctx.name else ""
+    profile = f"""
+    <wa-card class="account-card">
+      <div class="profile-head wa-cluster wa-gap-m">
+        {user_avatar(ctx.name, ctx.email, ctx.picture)}
+        <div class="wa-stack wa-gap-2xs">
+          {name}
+          <span>{html.escape(ctx.email)}</span>
+          <p class="note">{role}</p>
+        </div>
+      </div>
+    </wa-card>"""
+
+    items = [
+        f'<li>{html.escape(label)} <span class="note">(yours)</span></li>' for _, label in owned
+    ]
+    items += [
+        f'<li>{html.escape(label)} <span class="note">(shared by {html.escape(owner)})</span></li>'
+        for _, label, owner in shared
+    ]
+    listing = (
+        f"<ul>{''.join(items)}</ul>"
+        if items
+        else '<p class="note">None yet. Ask an administrator to create or share one.</p>'
+    )
+    accounts = f"""
+    <wa-card class="account-card">
+      <div class="wa-stack wa-gap-s">
+        <strong>WhatsApp accounts</strong>
+        {listing}
+        <a href="{p("/")}">Manage on the Session page</a>
+      </div>
+    </wa-card>"""
+
+    if mcp_url:
+        url = html.escape(mcp_url, quote=True)
+        setup = f"""
+        <p>Add botsapp to Claude as a custom connector with this URL, then sign
+        in as <strong>{html.escape(ctx.email)}</strong> when Claude asks:</p>
+        <div class="wa-cluster wa-gap-xs">
+          <code class="mcp-url">{html.escape(mcp_url)}</code>
+          <wa-copy-button value="{url}" copy-label="Copy URL"></wa-copy-button>
+        </div>
+        <p class="note">Claude only sees chats marked visible to MCP on the Chats page.</p>"""
+    else:
+        setup = (
+            '<p class="note">MCP_BASE_URL is not set for the admin UI, '
+            "so the connector address is unknown.</p>"
+        )
+    mcp = f"""
+    <wa-card class="account-card">
+      <div class="wa-stack wa-gap-s">
+        <strong>Connect Claude</strong>
+        {setup}
+      </div>
+    </wa-card>"""
+    return _page("Profile", profile + accounts + mcp)
 
 
 def _sign_out_form(label: str = "Sign out") -> str:

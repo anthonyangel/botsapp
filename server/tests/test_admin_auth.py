@@ -423,7 +423,14 @@ async def test_workos_exchange_code_maps_the_sdk_response(monkeypatch):
 
     sdk, org = _sdk()
     response = SimpleNamespace(
-        user=SimpleNamespace(id="user_1", email=" Mixed@Case.com ", email_verified=True),
+        user=SimpleNamespace(
+            id="user_1",
+            email=" Mixed@Case.com ",
+            email_verified=True,
+            first_name="Ada",
+            last_name="Lovelace",
+            profile_picture_url="https://img.test/ada.png",
+        ),
         organization_id="org_1",
         access_token=_access_token(),
         refresh_token="refresh_1",
@@ -439,7 +446,13 @@ async def test_workos_exchange_code_maps_the_sdk_response(monkeypatch):
     )
     sealed = unseal_data(user.sealed_session, COOKIE_KEY)
     assert sealed["refresh_token"] == "refresh_1"
-    assert sealed["user"] == {"id": "user_1", "email": "mixed@case.com"}
+    assert sealed["user"] == {
+        "id": "user_1",
+        "email": "mixed@case.com",
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "profile_picture_url": "https://img.test/ada.png",
+    }
 
 
 @pytest.mark.parametrize("error", [WorkOSError("nope"), TransportError("down")])
@@ -582,3 +595,77 @@ def test_signed_payload_round_trip_and_expiry():
     assert auth._unsign(SECRET, auth._sign(SECRET, {"e": "a@b.c"}, -1)) is None
     assert auth._unsign(b"", token) is None
     assert auth._unsign(SECRET, token + "x") is None
+
+
+async def test_workos_check_session_carries_name_and_photo(monkeypatch):
+    from types import SimpleNamespace
+
+    sdk, org = _sdk()
+    ok = SimpleNamespace(
+        authenticated=True,
+        user={
+            "email": "owner@example.com",
+            "first_name": "Ada",
+            "last_name": "Lovelace",
+            "profile_picture_url": "https://img.test/ada.png",
+        },
+        organization_id="org_1",
+    )
+    _fake_session(monkeypatch, sdk, ok)
+    check = await _workos(sdk, org).check_session("x")
+    assert check == auth.SessionCheck(
+        "owner@example.com", None, "Ada Lovelace", "https://img.test/ada.png"
+    )
+
+
+@pytest.mark.parametrize(
+    ("user", "expected"),
+    [
+        ({}, ("", "")),
+        ({"first_name": "Ada", "last_name": None}, ("Ada", "")),
+        ({"name": "Ada L"}, ("Ada L", "")),
+        # Only https photos: anything else could be a javascript:/http: URL.
+        ({"profile_picture_url": "http://img.test/a.png"}, ("", "")),
+        ({"profile_picture_url": "javascript:alert(1)"}, ("", "")),
+    ],
+)
+def test_profile_of(user, expected):
+    assert auth._profile_of(user) == expected
+
+
+# ── avatar menu and /me ──────────────────────────────────────────────────────
+
+
+def test_header_has_an_avatar_menu_with_profile_and_a_post_sign_out(client):
+    _sign_in(client, OWNER)
+    body = client.get("/chats").text
+    assert 'class="account-menu"' in body
+    assert 'initials="O"' in body
+    assert 'href="/me"' in body
+    assert '<form id="sign-out-form" method="post" action="/logout"' in body
+
+
+def test_signed_out_page_has_no_avatar_menu(client):
+    assert 'class="account-menu"' not in client.get("/signed-out").text
+
+
+def test_me_lists_your_accounts_and_the_mcp_url_for_any_user(client, monkeypatch):
+    monkeypatch.setenv("MCP_BASE_URL", "https://mcp.example.test/")
+    _sign_in(client, GUEST)  # not an admin, holds Primary as a grant
+    r = client.get("/me")
+    assert r.status_code == 200
+    assert GUEST in r.text and "Member" in r.text
+    assert f"Primary <span class=\"note\">(shared by {OWNER})" in r.text
+    assert "https://mcp.example.test/mcp" in r.text
+
+
+def test_me_without_mcp_base_url_says_so(client, monkeypatch):
+    monkeypatch.delenv("MCP_BASE_URL", raising=False)
+    _sign_in(client, OWNER)
+    r = client.get("/me")
+    assert "(yours)" in r.text
+    assert "MCP_BASE_URL is not set" in r.text
+
+
+def test_me_needs_sign_in(client):
+    assert client.get("/me").status_code == 303

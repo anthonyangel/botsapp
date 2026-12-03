@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import secrets
 import time
 from dataclasses import asdict
@@ -135,6 +136,22 @@ async def _account_status(account_id: str) -> SessionStatus:
     except Exception as exc:
         logger.warning("session status for %s unavailable: %s", account_id, exc)
         return SessionStatus(errors=[str(exc)])
+
+
+async def me_index(request: Request) -> Response:
+    """``/me``: the signed-in person's profile, accounts and MCP connector URL."""
+    assert state.db is not None
+    email = request.state.user["email"]
+    held = await state.db.list_accounts_for_user(email)
+    owned = [(a["id"], a["label"] or a["id"]) for a in held if a["owner_email"] == email]
+    shared = [
+        (a["id"], a["label"] or a["id"], a["owner_email"])
+        for a in held
+        if a["owner_email"] != email
+    ]
+    # The MCP server's Streamable HTTP endpoint (main.py), same origin on Fly.
+    base = os.environ.get("MCP_BASE_URL", "").strip().rstrip("/")
+    return HTMLResponse(templates.me_page(owned, shared, f"{base}/mcp" if base else ""))
 
 
 async def session_index(request: Request) -> Response:
