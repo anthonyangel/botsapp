@@ -655,7 +655,7 @@ def test_me_lists_your_accounts_and_the_mcp_url_for_any_user(client, monkeypatch
     r = client.get("/me")
     assert r.status_code == 200
     assert GUEST in r.text and "Member" in r.text
-    assert f"Primary <span class=\"note\">(shared by {OWNER})" in r.text
+    assert f'Primary <span class="note">(shared by {OWNER})' in r.text
     assert "https://mcp.example.test/mcp" in r.text
 
 
