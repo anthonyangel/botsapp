@@ -32,10 +32,16 @@ add_redirect() {
 add_redirect "${base_url}/oauth2/callback"        # MCP login (fastmcp AuthKitProvider)
 add_redirect "${base_url}/admin/auth/callback"    # admin UI login (ADMIN_URL_PREFIX=/admin)
 workos config homepage-url set "$base_url" --environment-id "$env_id" --json
+# Where the admin UI's sign-out returns after WorkOS ends the session (0037).
+# Without a logout URI, WorkOS shows an error page at the end of sign-out.
+# `set` replaces the environment's whole logout-URI list.
+workos authkit logout-uris set --uri "${base_url}/admin/signed-out" \
+  --default "${base_url}/admin/signed-out" --environment-id "$env_id" --json
 
 echo
 echo "Final redirect URIs:"
 workos authkit redirect-uris list --environment-id "$env_id" --json
+workos authkit logout-uris list --environment-id "$env_id" --json
 
 cat <<MSG
 

@@ -36,6 +36,11 @@ _EXTRA_CSS = """
   main h2 { font-size: var(--wa-font-size-l); margin: 0; }
   wa-page[view='mobile'] main { padding: var(--wa-space-m); }
   .nav-link[aria-current='page'] { font-weight: var(--wa-font-weight-bold); }
+  /* Sign out is a POST (0037), so a button made to look like the nav links. */
+  .sign-out-form { margin: 0; }
+  button.nav-link { all: unset; cursor: pointer; color: var(--wa-color-text-link);
+                    text-decoration: underline; }
+  button.nav-link:focus-visible { outline: var(--wa-focus-ring); }
   .note { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-s); margin: 0; }
   .empty-state { color: var(--wa-color-text-quiet); padding: var(--wa-space-l) 0;
                  text-align: center; }
@@ -196,7 +201,7 @@ def _nav_html(active: str = "") -> str:
             f'<a class="nav-link" data-drawer="close"{current} href="{p(path)}">'
             f"{html.escape(title)}</a>"
         )
-    links.append(f'<a class="nav-link" data-drawer="close" href="{p("/logout")}">Sign out</a>')
+    links.append(_sign_out_form())
     switcher = ""
     if len(ctx.accounts) > 1:
         options = "".join(
@@ -247,6 +252,18 @@ def _page(title: str, body: str, bridge_name: str = "") -> str:
   </wa-page>
 </body>
 </html>"""
+
+
+def _sign_out_form(label: str = "Sign out") -> str:
+    return (
+        f'<form class="sign-out-form" method="post" action="{p("/logout")}">'
+        f'<button type="submit" class="nav-link">{html.escape(label)}</button></form>'
+    )
+
+
+def sign_out_page() -> str:
+    """``GET /logout``: sign-out is a POST, so an old link lands on a button."""
+    return _page("Sign out", f"<wa-card>{_sign_out_form('Sign out of botsapp')}</wa-card>")
 
 
 def message_page(title: str, message_html: str) -> str:
@@ -541,7 +558,7 @@ def _label_cell(jid: str, labels: list[dict[str, str]]) -> str:
     """WhatsApp labels (the phone's lists), shown apart from tags: coloured
     outlined pills, and — for the account's owner — a checkbox picker that
     saves the whole set. Tags are botsapp's own per-viewer free text; labels
-    live in WhatsApp (docs/decisions/0033, 0034)."""
+    live in WhatsApp (docs/decisions/0033, 0037)."""
     view = chat_view.get()
 
     def pill(lb: dict[str, str]) -> str:
