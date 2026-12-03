@@ -34,6 +34,16 @@ class SessionStatus:
     name: str | None = None
     errors: list[str] = field(default_factory=list)
     hint: str | None = None
+    # The session exists but has died (WAHA's FAILED): e.g. WhatsApp rejected
+    # its saved login after the phone unlinked it. Distinct from ``errors``
+    # (which also covers "can't reach the bridge at all"): a failed session is
+    # reachable and fixable from the UI, by reconnecting or force re-pairing.
+    failed: bool = False
+
+
+class PairingError(Exception):
+    """A pairing-code request could not be completed; the message is
+    user-facing (shown as-is in the admin UI)."""
 
 
 @dataclass
@@ -96,6 +106,11 @@ class Bridge(Protocol):
     async def get_session_status(self) -> SessionStatus: ...
     async def connect(self) -> SessionStatus: ...
     async def disconnect(self) -> SendResult: ...
+    async def request_pairing_code(self, phone: str) -> str:
+        """Start (or restart) pairing and return a code the phone enters under
+        Linked devices → Link with phone number instead. ``phone`` is digits
+        only, country code first. Raises ``PairingError``."""
+        ...
 
     # ── Messaging ────────────────────────────────────────────────────────
     async def send_message(self, to: str, text: str) -> SendResult: ...

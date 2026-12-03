@@ -19,7 +19,8 @@ from unittest.mock import AsyncMock
 import pytest
 from aiohttp import web
 
-from botsapp.bridge import SessionStatus
+import botsapp.waha_client as waha_client_module
+from botsapp.bridge import PairingError, SessionStatus
 from botsapp.waha_client import (
     WAHAClient,
     _from_waha_jid,
@@ -1202,3 +1203,123 @@ async def test_create_label_and_set_chat_labels(client, aresponses):
     assert (label.id, label.name, label.color) == ("11", "Work", "#abc")
     _mock(aresponses, "put", f"{BASE_URL}/api/{SESSION}/labels/chats/155@c.us", payload={})
     await client.set_chat_labels("155@s.whatsapp.net", ["8", "11"])
+
+
+# ── Pairing by phone number ───────────────────────────────────────────────
+
+
+@pytest.fixture
+def fast_pairing_poll(monkeypatch):
+    monkeypatch.setattr(waha_client_module, "_PAIRING_POLL_SECONDS", 0)
+
+
+async def test_get_session_status_marks_failed(client, aresponses):
+    _mock(
+        aresponses,
+        "get",
+        f"{BASE_URL}/api/sessions/{SESSION}",
+        payload={"status": "FAILED", "me": {"id": "972581234567@c.us"}},
+    )
+    status = await client.get_session_status()
+    assert status.failed is True
+    assert status.connected is False
+
+
+async def test_pairing_code_creates_a_missing_session_then_requests_the_code(
+    client, aresponses, fast_pairing_poll
+):
+    _mock(aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={}, status=404)
+    created = _capture({"name": SESSION})
+    aresponses.add(HOST, "/api/sessions", "post", response=created.handle)
+    _mock(
+        aresponses,
+        "get",
+        f"{BASE_URL}/api/sessions/{SESSION}",
+        payload={"status": "SCAN_QR_CODE"},
+    )
+    requested = _capture({"code": "ABCD-1234"})
+    aresponses.add(HOST, f"/api/{SESSION}/auth/request-code", "post", response=requested.handle)
+
+    assert await client.request_pairing_code("972581234567") == "ABCD-1234"
+    # Created with the NOWEB store on, same as Connect does.
+    created_body = created.calls[0][1]
+    assert created_body is not None
+    assert created_body["start"] is True
+    assert created_body["config"]["noweb"]["store"]["enabled"] is True
+    assert [body for _req, body in requested.calls] == [{"phoneNumber": "972581234567"}]
+
+
+async def test_pairing_code_restarts_an_existing_session_for_a_full_window(
+    client, aresponses, fast_pairing_poll
+):
+    # Even one already showing a QR: the code is only good for what's left of
+    # WAHA's pairing window, so restart to hand the user all of it.
+    _mock(
+        aresponses,
+        "get",
+        f"{BASE_URL}/api/sessions/{SESSION}",
+        payload={"status": "SCAN_QR_CODE"},
+    )
+    _mock(aresponses, "post", f"{BASE_URL}/api/sessions/{SESSION}/restart", payload={})
+    _mock(aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={"status": "STARTING"})
+    _mock(
+        aresponses,
+        "get",
+        f"{BASE_URL}/api/sessions/{SESSION}",
+        payload={"status": "SCAN_QR_CODE"},
+    )
+    _mock(
+        aresponses,
+        "post",
+        f"{BASE_URL}/api/{SESSION}/auth/request-code",
+        payload={"code": "WXYZ-9876"},
+    )
+    assert await client.request_pairing_code("972581234567") == "WXYZ-9876"
+    aresponses.assert_plan_strictly_followed()
+
+
+async def test_pairing_code_on_a_rejected_saved_login_says_to_force_repair(
+    client, aresponses, fast_pairing_poll
+):
+    _mock(aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={"status": "FAILED"})
+    _mock(aresponses, "post", f"{BASE_URL}/api/sessions/{SESSION}/restart", payload={})
+    _mock(aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={"status": "FAILED"})
+    with pytest.raises(PairingError, match="Force re-pair"):
+        await client.request_pairing_code("972581234567")
+
+
+async def test_pairing_code_refuses_an_already_linked_session(client, aresponses):
+    _mock(aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={"status": "WORKING"})
+    with pytest.raises(PairingError, match="already connected"):
+        await client.request_pairing_code("972581234567")
+
+
+async def test_pairing_code_gives_up_if_the_session_never_gets_ready(
+    client, aresponses, fast_pairing_poll, monkeypatch
+):
+    monkeypatch.setattr(waha_client_module, "_PAIRING_POLL_TRIES", 2)
+    _mock(aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={"status": "STOPPED"})
+    _mock(aresponses, "post", f"{BASE_URL}/api/sessions/{SESSION}/restart", payload={})
+    for _ in range(2):
+        _mock(
+            aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={"status": "STARTING"}
+        )
+    with pytest.raises(PairingError, match="didn't become ready"):
+        await client.request_pairing_code("972581234567")
+
+
+async def test_pairing_code_surfaces_a_waha_refusal(client, aresponses, fast_pairing_poll):
+    _mock(aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={"status": "STOPPED"})
+    _mock(aresponses, "post", f"{BASE_URL}/api/sessions/{SESSION}/restart", payload={})
+    _mock(
+        aresponses, "get", f"{BASE_URL}/api/sessions/{SESSION}", payload={"status": "SCAN_QR_CODE"}
+    )
+    _mock(
+        aresponses,
+        "post",
+        f"{BASE_URL}/api/{SESSION}/auth/request-code",
+        payload={"message": "Can request code only in SCAN_QR_CODE status"},
+        status=422,
+    )
+    with pytest.raises(PairingError, match="didn't issue a pairing code"):
+        await client.request_pairing_code("972581234567")

@@ -585,6 +585,11 @@ app = Starlette(
             accounts.session_reset,
             methods=["POST"],
         ),
+        Route(
+            p("/accounts/{account_id}/session/pairing-code"),
+            accounts.session_pairing_code,
+            methods=["POST"],
+        ),
         *auth.routes,
     ],
     middleware=[Middleware(auth.AuthMiddleware)],

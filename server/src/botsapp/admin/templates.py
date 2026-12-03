@@ -263,6 +263,44 @@ def _avatar(url: str | None, alt: str) -> str:
     return f'<wa-avatar label="{html.escape(alt, quote=True)}"></wa-avatar>'
 
 
+def _force_repair_form(base: str) -> str:
+    """Delete the WAHA session and its saved login. Offered on a connected
+    card and on a failed one: a failed session can hold a login WhatsApp no
+    longer accepts, which every reconnect just retries (401), so deleting it
+    is the only way out short of the WAHA API itself."""
+    return f"""
+          <form method="post" action="{base}/reset"
+                onsubmit="return confirm('Delete the saved session and unlink this device'
+                  + ' from WhatsApp? You will need to link the phone again.')">
+            <wa-button type="submit" appearance="outlined" variant="danger"
+                    title="Delete all saved auth material and unlink this device">
+              Force re-pair
+            </wa-button>
+          </form>"""
+
+
+def _phone_link_form(base: str) -> str:
+    """Link by phone number instead of QR: the admin UI asks WAHA for a code
+    the phone enters under Linked devices → Link with phone number instead.
+    Works where QR linking stalls (e.g. WhatsApp's passkey step, which the
+    NOWEB engine can't complete)."""
+    return f"""
+        <details class="phone-link">
+          <summary>Link with phone number instead</summary>
+          <form method="post" action="{base}/pairing-code" class="wa-stack wa-gap-s">
+            <wa-input name="phone" type="tel" required autocomplete="tel"
+                      label="Phone number, with country code"
+                      placeholder="972 58 123 4567"></wa-input>
+            <p class="note">
+              Gets an 8-character code. Have the phone ready: it's valid for
+              about two minutes. On the phone open WhatsApp → Settings →
+              Linked devices → Link a device → Link with phone number instead.
+            </p>
+            <div><wa-button type="submit" variant="brand">Get pairing code</wa-button></div>
+          </form>
+        </details>"""
+
+
 def _pairing_panel(account_id: str, status: dict[str, Any]) -> str:
     """Live Connect/QR/Disconnect controls for one account's card (0029:
     folded in from the old standalone Session page, which showed this for
@@ -279,6 +317,28 @@ def _pairing_panel(account_id: str, status: dict[str, Any]) -> str:
     """
     aid = html.escape(quote(account_id, safe=""), quote=True)
     base = f"{p('/accounts')}/{aid}/session"
+    if status.get("failed"):
+        detail = "; ".join(status.get("errors") or [])
+        detail_html = f'<p class="note"><code>{html.escape(detail)}</code></p>' if detail else ""
+        return f"""
+      <div class="pairing-panel wa-stack wa-gap-s">
+        <p><wa-badge variant="danger">Connection failed</wa-badge></p>
+        {detail_html}
+        <p class="note">
+          The WhatsApp session stopped and won't reconnect on its own. Try
+          Connect WhatsApp first. If it fails again, WhatsApp no longer
+          accepts this session's saved login (for example, the device was
+          removed from the phone's Linked devices): Force re-pair clears it
+          so the phone can be linked afresh.
+        </p>
+        <div class="wa-cluster wa-gap-s">
+          <form method="post" action="{base}/connect">
+            <wa-button type="submit" variant="brand">Connect WhatsApp</wa-button>
+          </form>
+          {_force_repair_form(base)}
+        </div>
+        {_phone_link_form(base)}
+      </div>"""
     if status.get("errors"):
         return f"""
       <div class="pairing-panel wa-stack wa-gap-s">
@@ -311,14 +371,7 @@ def _pairing_panel(account_id: str, status: dict[str, Any]) -> str:
               Disconnect
             </wa-button>
           </form>
-          <form method="post" action="{base}/reset"
-                onsubmit="return confirm(
-                  'Delete the saved session entirely and force a fresh QR scan?')">
-            <wa-button type="submit" appearance="outlined" variant="danger"
-                    title="Delete all saved auth material and force a fresh QR scan">
-              Force re-pair
-            </wa-button>
-          </form>
+          {_force_repair_form(base)}
         </div>
       </div>"""
     if status.get("qr_code"):
@@ -335,6 +388,7 @@ def _pairing_panel(account_id: str, status: dict[str, Any]) -> str:
           card keeps itself in sync, but if it's been sitting a while, switch
           back to this tab before scanning so it's had a chance to catch up.
         </p>
+        {_phone_link_form(base)}
         <script>
         (function () {{
           // Poll status only (never re-triggers connect — see
@@ -390,6 +444,7 @@ def _pairing_panel(account_id: str, status: dict[str, Any]) -> str:
             Connect WhatsApp
           </wa-button>
         </form>
+        {_phone_link_form(base)}
       </div>"""
 
 
