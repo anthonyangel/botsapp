@@ -744,7 +744,7 @@ async def test_list_messages_translates_to_common_shape(client, aresponses):
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=170&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=170&offset=0&downloadMedia=false",
         payload=[
             {
                 "id": "m1",
@@ -780,7 +780,7 @@ async def test_list_messages_falls_back_to_jid_when_name_unresolvable(client, ar
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=170&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=170&offset=0&downloadMedia=false",
         payload=[{"id": "m1", "from": "1@c.us", "body": "hi", "_data": {"type": "chat"}}],
     )
     _mock(aresponses, "get", f"{BASE_URL}/api/{SESSION}/chats/1@c.us", status=404, payload={})
@@ -798,7 +798,7 @@ async def test_list_messages_resolves_sender_name_through_lid(client, aresponses
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/g1@g.us/messages?limit=170&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/g1@g.us/messages?limit=170&offset=0&downloadMedia=false",
         payload=[{"id": "m1", "from": "999@lid", "body": "hi", "_data": {"type": "chat"}}],
     )
     _mock(aresponses, "get", f"{BASE_URL}/api/{SESSION}/chats/g1@g.us", payload={"name": "Chabura"})
@@ -825,7 +825,7 @@ async def test_list_messages_resolved_lid_falls_back_to_phone_without_contact(cl
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/g1@g.us/messages?limit=170&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/g1@g.us/messages?limit=170&offset=0&downloadMedia=false",
         payload=[{"id": "m1", "from": "999@lid", "body": "hi", "_data": {"type": "chat"}}],
     )
     _mock(aresponses, "get", f"{BASE_URL}/api/{SESSION}/chats/g1@g.us", payload={"name": "Chabura"})
@@ -847,7 +847,7 @@ async def test_list_messages_unresolvable_lid_falls_back_to_raw_lid(client, ares
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/g1@g.us/messages?limit=170&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/g1@g.us/messages?limit=170&offset=0&downloadMedia=false",
         payload=[{"id": "m1", "from": "999@lid", "body": "hi", "_data": {"type": "chat"}}],
     )
     _mock(aresponses, "get", f"{BASE_URL}/api/{SESSION}/chats/g1@g.us", payload={"name": "Chabura"})
@@ -865,7 +865,7 @@ async def test_list_messages_excludes_system_and_call_log_noise(client, arespons
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=170&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=170&offset=0&downloadMedia=false",
         payload=[
             {"id": "m1", "from": "1@c.us", "body": "real", "_data": {"type": "chat"}},
             {"id": "m2", "from": "1@c.us", "body": "", "_data": {"type": "call_log"}},
@@ -889,7 +889,7 @@ async def test_list_messages_paginates_after_filtering(client, aresponses):
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=32&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=32&offset=0&downloadMedia=false",
         payload=raw,
     )
     _mock(aresponses, "get", f"{BASE_URL}/api/{SESSION}/chats/1@c.us", payload={"name": "Bob"})
@@ -902,7 +902,7 @@ async def test_search_messages_scoped_to_jid_excludes_noise_and_normalizes(clien
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=1000&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=1000&offset=0&downloadMedia=false",
         payload=[
             {
                 "id": "m1",
@@ -943,13 +943,13 @@ async def test_search_messages_across_chats_sorts_by_timestamp_desc(client, ares
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=1000&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=1000&offset=0&downloadMedia=false",
         payload=[{"id": "old", "from": "1@c.us", "body": "match", "timestamp": 100}],
     )
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/2@c.us/messages?limit=1000&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/2@c.us/messages?limit=1000&offset=0&downloadMedia=false",
         payload=[{"id": "new", "from": "2@c.us", "body": "match", "timestamp": 200}],
     )
     _mock(
@@ -1009,13 +1009,13 @@ async def test_get_message_chat_jid_falls_back_to_scan_for_unrecognized_id(clien
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=1000&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=1000&offset=0&downloadMedia=false",
         payload=[{"id": "m1", "from": "1@c.us", "body": "hi"}],
     )
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/2@c.us/messages?limit=1000&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/2@c.us/messages?limit=1000&offset=0&downloadMedia=false",
         payload=[{"id": "m2", "from": "2@c.us", "body": "hey"}],
     )
     result = await client.get_message_chat_jid(message_id="m2")
@@ -1033,7 +1033,7 @@ async def test_get_message_chat_jid_scan_returns_none_when_not_found(client, are
     _mock(
         aresponses,
         "get",
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=1000&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=1000&offset=0&downloadMedia=false",
         payload=[{"id": "m1", "from": "1@c.us", "body": "hi"}],
     )
     result = await client.get_message_chat_jid(message_id="missing")

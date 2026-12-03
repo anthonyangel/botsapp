@@ -139,6 +139,16 @@ def _iso_timestamp(epoch_seconds: Any) -> str | None:
         return None
 
 
+# Query params for every list-style /chats/{id}/messages call. WAHA defaults
+# downloadMedia to true, so without this each listed message with an
+# attachment makes WAHA fetch that file from WhatsApp first — confirmed live:
+# search_messages across all chats kept WAHA downloading for longer than the
+# MCP client's 15 s tool timeout, so calls came back empty. Listing never
+# needs the bytes; get_media uses the single-message endpoint, which still
+# downloads.
+_NO_MEDIA = {"downloadMedia": "false"}
+
+
 # WhatsApp/whatsapp-web.js protocol & system entries (call logs, group
 # membership changes, e2e key notifications, etc. — the full domain per
 # wa-js's MSG_TYPE enum) that show up interleaved with real messages in
@@ -819,7 +829,7 @@ class WAHAClient:
         fetch_n = min((offset + limit) * 3 + 20, 1000)
         messages = await self._get(
             f"/api/{self._session_name}/chats/{_to_waha_jid(jid)}/messages",
-            params={"limit": str(fetch_n), "offset": "0"},
+            params={"limit": str(fetch_n), "offset": "0", **_NO_MEDIA},
         )
         real = [m for m in (messages or []) if _is_real_message(m)]
         page = real[offset : offset + limit]
@@ -865,7 +875,7 @@ class WAHAClient:
             *(
                 self._get(
                     f"/api/{self._session_name}/chats/{_to_waha_jid(chat_jid)}/messages",
-                    params={"limit": "1000", "offset": "0"},
+                    params={"limit": "1000", "offset": "0", **_NO_MEDIA},
                 )
                 for chat_jid in jids
             ),
@@ -957,7 +967,7 @@ class WAHAClient:
             *(
                 self._get(
                     f"/api/{self._session_name}/chats/{_to_waha_jid(chat_jid)}/messages",
-                    params={"limit": "1000", "offset": "0"},
+                    params={"limit": "1000", "offset": "0", **_NO_MEDIA},
                 )
                 for chat_jid in jids
             ),
@@ -1125,7 +1135,7 @@ class WAHAClient:
                 try:
                     messages = await self._get(
                         f"/api/{self._session_name}/chats/{_to_waha_jid(jid)}/messages",
-                        params={"limit": "5", "offset": "0"},
+                        params={"limit": "5", "offset": "0", **_NO_MEDIA},
                     )
                 except Exception as exc:
                     logger.debug("Could not fetch last message for %s: %s", jid, exc)

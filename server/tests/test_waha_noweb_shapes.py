@@ -111,7 +111,7 @@ def test_iso_timestamp_rejects_malformed_long():
 async def test_with_last_messages_fetches_latest_real_text(client, aresponses):
     _mock(
         aresponses,
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=5&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=5&offset=0&downloadMedia=false",
         payload=[
             _noweb_message(body=None, _data={"messageStubType": 20, "key": {}}),
             _noweb_message(body="the real one"),
@@ -124,12 +124,12 @@ async def test_with_last_messages_fetches_latest_real_text(client, aresponses):
 async def test_with_last_messages_leaves_media_and_failures_null(client, aresponses):
     _mock(
         aresponses,
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=5&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=5&offset=0&downloadMedia=false",
         payload=[_noweb_message(body="", hasMedia=True)],
     )
     _mock(
         aresponses,
-        f"{BASE_URL}/api/{SESSION}/chats/2@c.us/messages?limit=5&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/2@c.us/messages?limit=5&offset=0&downloadMedia=false",
         status=500,
         payload={},
     )
@@ -191,7 +191,7 @@ async def test_group_message_sender_comes_from_participant(client, aresponses):
     )
     _mock(
         aresponses,
-        f"{BASE_URL}/api/{SESSION}/chats/g1@g.us/messages?limit=170&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/g1@g.us/messages?limit=170&offset=0&downloadMedia=false",
         payload=[group_message],
     )
     _mock(aresponses, f"{BASE_URL}/api/{SESSION}/chats/g1@g.us", payload={"name": "Chabura"})
@@ -215,7 +215,7 @@ async def test_group_message_sender_comes_from_participant(client, aresponses):
 async def test_direct_message_still_uses_from(client, aresponses):
     _mock(
         aresponses,
-        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=170&offset=0",
+        f"{BASE_URL}/api/{SESSION}/chats/1@c.us/messages?limit=170&offset=0&downloadMedia=false",
         payload=[_noweb_message()],
     )
     _mock(aresponses, f"{BASE_URL}/api/{SESSION}/chats/1@c.us", payload={"name": "Bob"})
