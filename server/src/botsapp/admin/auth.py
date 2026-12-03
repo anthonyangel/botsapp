@@ -198,7 +198,7 @@ class WorkOSAuthKitClient:
         # signing keys over the network, so keep it off the event loop.
         result = await asyncio.to_thread(session.authenticate)
         if result.authenticated:
-            email = _email_of(getattr(result, "user", None))
+            email = self._accepted_email(result)
             return SessionCheck(email) if email else None
         if (
             getattr(result, "reason", None)
@@ -207,13 +207,27 @@ class WorkOSAuthKitClient:
             return None  # unreadable cookie (e.g. one from before 0037): sign in again
         # An expired (or otherwise rejected) access token: ask WorkOS for a new
         # one. This is where a session WorkOS has ended is noticed.
-        refreshed = await session.refresh()
+        refreshed = await session.refresh(organization_id=self._organization_id)
         if not refreshed.authenticated:
             logger.info("admin session refresh refused: %s", getattr(refreshed, "reason", "?"))
             return None
-        email = _email_of(getattr(refreshed, "user", None))
+        email = self._accepted_email(refreshed)
         new_sealed = getattr(refreshed, "sealed_session", None)
         return SessionCheck(email, new_sealed) if email else None
+
+    def _accepted_email(self, result: Any) -> str | None:
+        """The session's email if it still passes the callback's identity
+        checks: the configured organization, and an email not known to be
+        unverified. (The sign-in cookie's minimal user carries no
+        ``email_verified``; WorkOS's copy after a refresh does.)"""
+        if self._organization_id and getattr(result, "organization_id", None) != (
+            self._organization_id
+        ):
+            return None
+        user = getattr(result, "user", None) or {}
+        if user.get("email_verified") is False:
+            return None
+        return _email_of(user)
 
     def logout_url(self, sealed: str, *, return_to: str) -> str | None:
         # The session id is the access token's `sid` claim. The token may have

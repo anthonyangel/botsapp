@@ -475,7 +475,9 @@ async def test_workos_check_session_accepts_a_valid_access_token(monkeypatch):
     from types import SimpleNamespace
 
     sdk, org = _sdk()
-    ok = SimpleNamespace(authenticated=True, user={"email": "Owner@Example.com"})
+    ok = SimpleNamespace(
+        authenticated=True, user={"email": "Owner@Example.com"}, organization_id="org_1"
+    )
     session = _fake_session(monkeypatch, sdk, ok)
     assert await _workos(sdk, org).check_session("x") == auth.SessionCheck("owner@example.com")
     session.refresh.assert_not_awaited()
@@ -489,11 +491,41 @@ async def test_workos_check_session_refreshes_an_expired_access_token(monkeypatc
     sdk, org = _sdk()
     expired = SimpleNamespace(authenticated=False, reason=Reason.INVALID_JWT)
     fresh = SimpleNamespace(
-        authenticated=True, user={"email": "owner@example.com"}, sealed_session="new"
+        authenticated=True,
+        user={"email": "owner@example.com", "email_verified": True},
+        organization_id="org_1",
+        sealed_session="new",
     )
-    _fake_session(monkeypatch, sdk, expired, fresh)
+    session = _fake_session(monkeypatch, sdk, expired, fresh)
     check = await _workos(sdk, org).check_session("x")
     assert check == auth.SessionCheck("owner@example.com", refreshed="new")
+    session.refresh.assert_awaited_once_with(organization_id="org_1")
+
+
+@pytest.mark.parametrize(
+    ("user", "org_id"),
+    [
+        ({"email": "owner@example.com", "email_verified": True}, "org_other"),
+        ({"email": "owner@example.com", "email_verified": True}, None),
+        ({"email": "owner@example.com", "email_verified": False}, "org_1"),
+    ],
+)
+async def test_workos_check_session_rechecks_org_and_verified_email(monkeypatch, user, org_id):
+    from types import SimpleNamespace
+
+    from workos.session import AuthenticateWithSessionCookieFailureReason as Reason
+
+    sdk, org = _sdk()
+    expired = SimpleNamespace(authenticated=False, reason=Reason.INVALID_JWT)
+    fresh = SimpleNamespace(
+        authenticated=True, user=user, organization_id=org_id, sealed_session="new"
+    )
+    _fake_session(monkeypatch, sdk, expired, fresh)
+    assert await _workos(sdk, org).check_session("x") is None
+    # The unrefreshed path applies the org check too.
+    valid = SimpleNamespace(authenticated=True, user=user, organization_id=org_id)
+    _fake_session(monkeypatch, sdk, valid)
+    assert await _workos(sdk, org).check_session("x") is None
 
 
 async def test_workos_check_session_fails_when_workos_refuses_the_refresh(monkeypatch):
