@@ -114,10 +114,10 @@ tasks:
       - uv run ruff check src tests
 
   check:
-    desc: Run lint + typecheck + tests (mirrors CI)
+    desc: Run format check + lint + typecheck + tests (mirrors CI)
     deps: [install]
     cmds:
-      - task: lint
+      - task: fmt-check  # ruff format --check, then ruff check (the lint task)
       - task: typecheck
       - task: test
 

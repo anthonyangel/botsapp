@@ -80,7 +80,7 @@ Three logical services, two Fly apps once deployed ([0013](docs/decisions/0013-s
 - Local stack: `docker compose up -d --build` (or `task up`). Admin UI at
   `http://localhost:8100/`, MCP endpoint at `http://localhost:8000`.
 - `Taskfile.yml` is the command surface — `task --list` for everything;
-  `task check` mirrors what CI should run (lint + typecheck + test).
+  `task check` mirrors what CI should run (format check + lint + typecheck + test).
 - `workos/apply.sh` drives WorkOS AuthKit app config (redirect URI, homepage
   URL) via the `workos` CLI — see the root [README.md](README.md) for the
   full sequence (project creation, Dynamic Client Registration, JWT
