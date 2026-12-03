@@ -11,6 +11,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fake_waha import FakeWaha
 from starlette.testclient import TestClient
+from stub_authkit import StubAuthKit
 
 import botsapp.admin.accounts as accounts_module
 import botsapp.admin.app as admin_app
@@ -35,7 +36,7 @@ def client(monkeypatch, tmp_path) -> Iterator[TestClient]:
     monkeypatch.setenv("BOTSAPP_ADMIN_EMAIL", ADMIN)
     monkeypatch.setenv("WAHA_URL", "http://fake")
     monkeypatch.setenv("WAHA_API_KEY", "fake-key")
-    cfg = auth.AdminAuthConfig(client=None, secret=b"s" * 32, base_url=BASE)
+    cfg = auth.AdminAuthConfig(client=StubAuthKit(), secret=b"s" * 32, base_url=BASE)
     monkeypatch.setattr(auth, "config_from_env", lambda: cfg)
     monkeypatch.setattr(
         accounts_module,
@@ -58,7 +59,7 @@ def client(monkeypatch, tmp_path) -> Iterator[TestClient]:
 
 
 def _as(client: TestClient, email: str) -> None:
-    client.cookies.set(auth.SESSION_COOKIE, auth.issue_session(client.cfg, email))
+    client.cookies.set(auth.SESSION_COOKIE, f"live:{email}")
 
 
 def _post(client: TestClient, path: str, **data: str):

@@ -21,7 +21,8 @@ Fly binds loopback-only instead of the public interface.
   live in `tools.py`.
 - `botsapp.admin_main:app` — the admin UI, port 8100. Starlette app in
   `admin/app.py`, login + route policy in `admin/auth.py` (AuthKit via an
-  `AuthKitClient` protocol, signed-cookie session, per-request role lookup,
+  `AuthKitClient` protocol, WorkOS sealed-session cookie refreshed per request
+  and ended at WorkOS on sign-out ([0037](../docs/decisions/0037-admin-session-workos-sealed-session.md)), per-request role lookup,
   Origin check for CSRF), `admin/users.py` (Users page) and `admin/accounts.py` (the
   merged Session/Accounts page, [0029](../docs/decisions/0029-session-and-accounts-pages-merged.md)), hand-rolled f-string templates in `admin/templates.py`
   (no Jinja2 — the UI is a handful of pages, not enough surface to justify

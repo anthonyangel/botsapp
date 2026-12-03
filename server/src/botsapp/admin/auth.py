@@ -2,11 +2,17 @@
 Admin UI login (docs/decisions/0026).
 
 Browser flow with AuthKit as the OpenID Connect provider: ``/login`` redirects
-to AuthKit, ``/auth/callback`` exchanges the code, and a signed HTTP-only
-session cookie then carries *only the caller's email*. Everything else — does
-this person have a ``users`` row, are they an admin, do they own or hold the
-account — is looked up per request, so a demotion or revocation applies on the
-next click rather than when a cookie expires.
+to AuthKit, ``/auth/callback`` exchanges the code, and the HTTP-only session
+cookie then holds WorkOS's *sealed session* (docs/decisions/0037): the access
+and refresh tokens, encrypted. Each request validates the access token and,
+once it has expired, refreshes it with WorkOS, so a session WorkOS has ended
+(sign-out, revocation, its own session length or inactivity limits) stops
+working here at the next refresh. ``/logout`` (POST) ends the WorkOS session
+too, by redirecting through its logout endpoint.
+
+The session only says who the caller is. Everything else — does this person
+have a ``users`` row, are they an admin, do they own or hold the account — is
+looked up per request, so a demotion or revocation applies on the next click.
 
 The WorkOS API is behind the ``AuthKitClient`` protocol so tests (and any
 future provider swap) never touch the network. ``WorkOSAuthKitClient`` is the
@@ -27,19 +33,23 @@ Route policy (``_policy``):
   per-account ownership check already lived in each mutating handler, not
   in the page-level policy).
 * ``/chats*``                      — anyone holding the selected account
-* ``/login``, ``/auth/callback``, ``/logout`` — public
+* ``/login``, ``/auth/callback``, ``/logout``, ``/signed-out`` — public
+  (``POST /logout`` still checks the Origin)
 
 Which account the Chats page acts on is the ``botsapp_account`` cookie (set by
 ``/accounts/<id>/select``), validated on every request against what the user
 may select: their own and granted accounts, plus every account for an admin.
 
-CSRF: the session cookie is ``SameSite=Lax`` and every state-changing request
-must carry an ``Origin`` (or ``Referer``) matching this host. The hand-rolled
-forms carry no token.
+CSRF: the session cookie is ``SameSite=Lax`` and every state-changing request,
+sign-out included, must carry an ``Origin`` (or ``Referer``) matching this
+host. The hand-rolled forms carry no token.
 """
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import hashlib
 import hmac
 import html
 import logging
@@ -50,12 +60,18 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import urlencode, urlparse
 
+import jwt
 from itsdangerous import BadSignature, URLSafeSerializer
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 from workos import AsyncWorkOSClient, TransportError, WorkOSError
+from workos.session import (
+    AuthenticateWithSessionCookieFailureReason,
+    seal_session_from_auth_response,
+    unseal_data,
+)
 
 import botsapp.state as state
 from botsapp.admin import templates
@@ -68,12 +84,15 @@ DEFAULT_ACCOUNT_ID = "default"
 SESSION_COOKIE = "botsapp_session"
 ACCOUNT_COOKIE = "botsapp_account"
 STATE_COOKIE = "botsapp_oauth"
-SESSION_TTL_SECONDS = 8 * 60 * 60
+# The cookie's own lifetime is only a backstop: how long a session lasts is
+# WorkOS's call (dashboard: maximum session length, inactivity timeout), which
+# applies whenever the access token is refreshed.
+SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 STATE_TTL_SECONDS = 10 * 60
 MIN_SECRET_LENGTH = 32
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-_PUBLIC_PATHS = {p("/login"), p("/auth/callback"), p("/logout")}
+_PUBLIC_PATHS = {p("/login"), p("/auth/callback"), p("/logout"), p("/signed-out")}
 
 
 # ── AuthKit client ───────────────────────────────────────────────────────────
@@ -88,6 +107,17 @@ class AuthUser:
     email: str
     email_verified: bool
     organization_id: str | None = None
+    # The WorkOS sealed session to store in the session cookie.
+    sealed_session: str = ""
+
+
+@dataclass(frozen=True)
+class SessionCheck:
+    """A valid session: who it belongs to, and the re-sealed session to write
+    back to the cookie when the access token was just refreshed."""
+
+    email: str
+    refreshed: str | None = None
 
 
 class AuthKitClient(Protocol):
@@ -95,13 +125,42 @@ class AuthKitClient(Protocol):
 
     async def exchange_code(self, code: str) -> AuthUser: ...
 
+    async def check_session(self, sealed: str) -> SessionCheck | None:
+        """The session's owner, refreshing an expired access token; None once
+        the session is invalid or WorkOS has ended it."""
+        ...
+
+    def logout_url(self, sealed: str, *, return_to: str) -> str | None:
+        """WorkOS's logout URL for this session, or None if it can't be read."""
+        ...
+
+
+def session_cookie_key(secret: bytes) -> str:
+    """The Fernet key that seals WorkOS sessions, derived from the admin
+    session secret so there's no second secret to provision."""
+    digest = hmac.new(secret, b"botsapp-admin-workos-session", hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode()
+
+
+def _email_of(user: dict[str, Any] | None) -> str | None:
+    email = (user or {}).get("email")
+    return email.strip().lower() if isinstance(email, str) and email.strip() else None
+
 
 class WorkOSAuthKitClient:
-    """AuthKit login via the official ``workos`` SDK (authorize URL + code exchange)."""
+    """AuthKit login via the official ``workos`` SDK: authorize URL, code
+    exchange, and WorkOS's sealed-session cookie (validate, refresh, logout)."""
 
-    def __init__(self, client: AsyncWorkOSClient, organization_id: str | None = None) -> None:
+    def __init__(
+        self,
+        client: AsyncWorkOSClient,
+        organization_id: str | None = None,
+        *,
+        cookie_password: str,
+    ) -> None:
         self._client = client
         self._organization_id = organization_id
+        self._cookie_password = cookie_password
 
     def authorization_url(self, *, redirect_uri: str, state: str) -> str:
         return self._client.user_management.get_authorization_url(
@@ -116,11 +175,60 @@ class WorkOSAuthKitClient:
             response = await self._client.user_management.authenticate_with_code(code=code)
         except (WorkOSError, TransportError) as exc:
             raise AuthError(f"WorkOS authenticate failed: {exc}") from exc
+        email = response.user.email.strip().lower()
+        sealed = seal_session_from_auth_response(
+            access_token=response.access_token,
+            refresh_token=response.refresh_token,
+            # Only what this app reads; a refresh replaces it with WorkOS's copy.
+            user={"id": response.user.id, "email": email},
+            cookie_password=self._cookie_password,
+        )
         return AuthUser(
-            email=response.user.email.strip().lower(),
+            email=email,
             email_verified=response.user.email_verified,
             organization_id=response.organization_id,
+            sealed_session=sealed,
         )
+
+    async def check_session(self, sealed: str) -> SessionCheck | None:
+        session = self._client.user_management.load_sealed_session(
+            session_data=sealed, cookie_password=self._cookie_password
+        )
+        # Local work only (decrypt + JWT check), but the first call fetches the
+        # signing keys over the network, so keep it off the event loop.
+        result = await asyncio.to_thread(session.authenticate)
+        if result.authenticated:
+            email = _email_of(getattr(result, "user", None))
+            return SessionCheck(email) if email else None
+        if (
+            getattr(result, "reason", None)
+            != AuthenticateWithSessionCookieFailureReason.INVALID_JWT
+        ):
+            return None  # unreadable cookie (e.g. one from before 0037): sign in again
+        # An expired (or otherwise rejected) access token: ask WorkOS for a new
+        # one. This is where a session WorkOS has ended is noticed.
+        refreshed = await session.refresh()
+        if not refreshed.authenticated:
+            logger.info("admin session refresh refused: %s", getattr(refreshed, "reason", "?"))
+            return None
+        email = _email_of(getattr(refreshed, "user", None))
+        new_sealed = getattr(refreshed, "sealed_session", None)
+        return SessionCheck(email, new_sealed) if email else None
+
+    def logout_url(self, sealed: str, *, return_to: str) -> str | None:
+        # The session id is the access token's `sid` claim. The token may have
+        # expired by now, so read it without validating: it came out of our
+        # own encrypted cookie, and the worst a stale id does is sign out
+        # nothing at WorkOS.
+        try:
+            session = unseal_data(sealed, self._cookie_password)
+            claims = jwt.decode(session["access_token"], options={"verify_signature": False})
+            sid = claims["sid"]
+        except Exception:  # noqa: BLE001 — any unreadable cookie means "no session to end"
+            return None
+        if not isinstance(sid, str) or not sid:
+            return None
+        return self._client.user_management.get_logout_url(session_id=sid, return_to=return_to)
 
 
 # ── Config ───────────────────────────────────────────────────────────────────
@@ -151,6 +259,12 @@ class AdminAuthConfig:
     @property
     def redirect_uri(self) -> str:
         return f"{self.base_url.rstrip('/')}{p('/auth/callback')}"
+
+    @property
+    def signed_out_url(self) -> str:
+        """Where WorkOS sends the browser after its logout: register it as the
+        environment's logout URI (workos/apply.sh)."""
+        return f"{self.base_url.rstrip('/')}{p('/signed-out')}"
 
 
 # Set by admin.app's lifespan (tests assign it directly), like state.db.
@@ -191,11 +305,12 @@ def config_from_env() -> AdminAuthConfig:
         )
     org = os.environ.get("WORKOS_ORG_ID", "").strip() or None
     workos = AsyncWorkOSClient(api_key=env["WORKOS_API_KEY"], client_id=env["WORKOS_CLIENT_ID"])
+    secret = env["BOTSAPP_SESSION_SECRET"].encode()
     return AdminAuthConfig(
-        client=WorkOSAuthKitClient(workos, org),
+        client=WorkOSAuthKitClient(workos, org, cookie_password=session_cookie_key(secret)),
         directory=WorkOSUserDirectory(workos, org) if org else None,
         workos_client=workos,
-        secret=env["BOTSAPP_SESSION_SECRET"].encode(),
+        secret=secret,
         base_url=env["ADMIN_BASE_URL"].rstrip("/"),
         organization_id=org,
     )
@@ -204,7 +319,6 @@ def config_from_env() -> AdminAuthConfig:
 # ── Signed cookies ───────────────────────────────────────────────────────────
 
 
-_SESSION_PURPOSE = "session"
 _STATE_PURPOSE = "oauth-state"
 
 
@@ -214,12 +328,12 @@ def _serializer(secret: bytes, purpose: str) -> URLSafeSerializer:
     return URLSafeSerializer(secret, salt=f"botsapp-admin-{purpose}")
 
 
-def _sign(secret: bytes, payload: dict[str, Any], ttl: int, purpose: str = _SESSION_PURPOSE) -> str:
+def _sign(secret: bytes, payload: dict[str, Any], ttl: int, purpose: str = _STATE_PURPOSE) -> str:
     return _serializer(secret, purpose).dumps({**payload, "x": int(time.time()) + ttl})
 
 
 def _unsign(
-    secret: bytes, token: str | None, purpose: str = _SESSION_PURPOSE
+    secret: bytes, token: str | None, purpose: str = _STATE_PURPOSE
 ) -> dict[str, Any] | None:
     """The payload if the signature is valid and unexpired, else None."""
     if not token or not secret:
@@ -233,14 +347,18 @@ def _unsign(
     return payload
 
 
-def issue_session(cfg: AdminAuthConfig, email: str) -> str:
-    return _sign(cfg.secret, {"e": email.lower()}, SESSION_TTL_SECONDS)
-
-
-def _session_email(cfg: AdminAuthConfig, request: Request) -> str | None:
-    payload = _unsign(cfg.secret, request.cookies.get(SESSION_COOKIE))
-    email = payload.get("e") if payload else None
-    return email if isinstance(email, str) and email else None
+async def _identify(cfg: AdminAuthConfig, request: Request) -> SessionCheck | None:
+    """Who is calling: the dev user, or the owner of a valid WorkOS session."""
+    if cfg.dev_user:
+        return SessionCheck(cfg.dev_user)
+    sealed = request.cookies.get(SESSION_COOKIE)
+    if not sealed or cfg.client is None:
+        return None
+    try:
+        return await cfg.client.check_session(sealed)
+    except Exception:  # noqa: BLE001 — never let a session check crash a page; sign in again
+        logger.exception("admin session check failed")
+        return None
 
 
 def _safe_next(target: str | None) -> str:
@@ -289,7 +407,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if request.url.path in _PUBLIC_PATHS:
             return await call_next(request)
 
-        email = cfg.dev_user or _session_email(cfg, request)
+        identity = await _identify(cfg, request)
+        response = await self._authorize(cfg, request, call_next, identity)
+        if identity is not None and identity.refreshed:
+            _set_cookie(response, cfg, SESSION_COOKIE, identity.refreshed, SESSION_TTL_SECONDS)
+        elif identity is None and request.cookies.get(SESSION_COOKIE):
+            response.delete_cookie(SESSION_COOKIE, path="/")
+        return response
+
+    async def _authorize(
+        self,
+        cfg: AdminAuthConfig,
+        request: Request,
+        call_next: RequestResponseEndpoint,
+        identity: SessionCheck | None,
+    ) -> Response:
+        email = identity.email if identity else None
         if not email:
             if request.method in _SAFE_METHODS:
                 query = urlencode({"next": request.url.path})
@@ -421,7 +554,7 @@ async def auth_callback(request: Request) -> Response:
     await _mirror_role(cfg, user.email)
 
     response = RedirectResponse(url=_safe_next(str(pending.get("n", p("/")))), status_code=303)
-    _set_cookie(response, cfg, SESSION_COOKIE, issue_session(cfg, user.email), SESSION_TTL_SECONDS)
+    _set_cookie(response, cfg, SESSION_COOKIE, user.sealed_session, SESSION_TTL_SECONDS)
     response.delete_cookie(STATE_COOKIE, path="/")
     return response
 
@@ -445,21 +578,37 @@ async def _mirror_role(cfg: AdminAuthConfig, email: str) -> None:
     await state.db.set_user_admin(email, role == "admin" or email == bootstrap)
 
 
-async def logout(_request: Request) -> Response:
-    # A page, not a redirect to "/": AuthKit's own session is still live, so
-    # bouncing straight into /login would silently sign the user back in.
-    response = HTMLResponse(
+async def logout(request: Request) -> Response:
+    """POST: end the WorkOS session too, by sending the browser through WorkOS's
+    logout endpoint, which comes back to ``/signed-out``. GET (an old link or
+    bookmark) only offers the button, so no other site can sign anyone out."""
+    cfg = config
+    assert cfg is not None
+    if request.method != "POST":
+        return HTMLResponse(templates.sign_out_page())
+    if not cfg.dev_user and not _origin_ok(cfg, request):
+        return _denied(403, "Cross-site request refused.")
+    sealed = request.cookies.get(SESSION_COOKIE)
+    url = None
+    if sealed and cfg.client is not None:
+        url = cfg.client.logout_url(sealed, return_to=cfg.signed_out_url)
+    response = RedirectResponse(url=url or p("/signed-out"), status_code=303)
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response
+
+
+async def signed_out(_request: Request) -> Response:
+    return HTMLResponse(
         templates.message_page(
             "Signed out",
             f'You have been signed out. <a href="{p("/login")}">Sign in again</a>.',
         )
     )
-    response.delete_cookie(SESSION_COOKIE, path="/")
-    return response
 
 
 routes = [
     Route(p("/login"), login),
     Route(p("/auth/callback"), auth_callback),
-    Route(p("/logout"), logout),
+    Route(p("/logout"), logout, methods=["GET", "POST"]),
+    Route(p("/signed-out"), signed_out),
 ]

@@ -124,6 +124,7 @@ cat <<MSG
 Deployed. Next:
   1. Register these in WorkOS (workos/setup.sh does it):
        redirect URIs  ${base_url}/oauth2/callback  and  ${base_url}/admin/auth/callback
+       logout URI     ${base_url}/admin/signed-out (default)
        OAuth resource ${base_url}/mcp
   2. Pair WhatsApp: fly proxy 8100:8100 -a ${app}, or open ${base_url}/admin/
   3. Add ${base_url}/mcp as a custom connector in claude.ai.

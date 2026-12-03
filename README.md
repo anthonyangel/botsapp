@@ -60,6 +60,10 @@ clicking through the Dashboard by hand:
 2. `workos/apply.sh staging` — sets the redirect URI + homepage URL on the
    Staging environment via `workos config redirect add`/
    `workos config homepage-url set` with an explicit `--environment-id`.
+   Pass the admin UI's base URL as the third argument to also register its
+   login callback and its sign-out return page (`<admin-base-url>/signed-out`)
+   as the default logout URI — without that, signing out of the admin UI
+   ends at a WorkOS error page ([0037](docs/decisions/0037-admin-session-workos-sealed-session.md)).
    **Not** `workos seed` — its `config:` YAML block was tested against this
    project and never actually applied (v0.22.0). botsapp doesn't use WorkOS
    RBAC (permissions/roles/organizations) either, so there's nothing else

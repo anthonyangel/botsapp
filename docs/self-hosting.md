@@ -17,7 +17,8 @@ workos environment list                    # note the environment id and AuthKit
 workos/setup.sh <environment-id> https://<app>.fly.dev
 ```
 
-`setup.sh` registers both redirect URIs and the homepage URL, then prints the
+`setup.sh` registers both redirect URIs, the admin sign-out return page
+(`<base>/admin/signed-out`, the default logout URI) and the homepage URL, then prints the
 three operations that need the WorkOS MCP server (or Dashboard): Dynamic Client
 Registration, the OAuth resource `<base>/mcp`, and the JWT template that adds
 `email` to the access token. Also create one organization for your users; its id
@@ -59,6 +60,7 @@ query with your `environment_id`:
 | Claude can register | `authkitSettings` | `isAuthkitDynamicClientRegistrationEnabled: true` |
 | Audience validates | `authkitOauthResources` | `<base>/mcp` listed, `isDefault: true` |
 | Both logins can return | `redirectUris` | `<base>/oauth2/callback` and `<base>/admin/auth/callback` |
+| Admin sign-out can return | `workos authkit logout-uris list` | `<base>/admin/signed-out`, `isDefault: true` |
 | Roles exist | `roles` | environment roles with slugs `admin` and `member` |
 | Org and members | `organizations`, `organizationUsers` | your org; the owner has role `admin` |
 | Invites work | `invitations` | an invitation reaching `Accepted` with a `member` membership |

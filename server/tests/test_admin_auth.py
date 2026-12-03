@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from starlette.testclient import TestClient
+from stub_authkit import StubAuthKit
 from workos import TransportError, WorkOSError
 
 import botsapp.admin.app as admin_app
@@ -22,22 +23,6 @@ ADMIN, OWNER, GUEST, STRANGER = (
     "guest@example.com",
     "stranger@example.com",
 )
-
-
-class StubAuthKit:
-    """Stands in for WorkOS: codes map to the user the provider would return."""
-
-    def __init__(self) -> None:
-        self.users: dict[str, auth.AuthUser] = {}
-        self.fail = False
-
-    def authorization_url(self, *, redirect_uri: str, state: str) -> str:
-        return f"https://authkit.test/authorize?redirect_uri={redirect_uri}&state={state}"
-
-    async def exchange_code(self, code: str) -> auth.AuthUser:
-        if self.fail or code not in self.users:
-            raise auth.AuthError("bad code")
-        return self.users[code]
 
 
 @pytest.fixture
@@ -109,8 +94,8 @@ def client(monkeypatch, stub):
         yield c
 
 
-def _sign_in(client: TestClient, email: str) -> None:
-    client.cookies.set(auth.SESSION_COOKIE, auth.issue_session(client.cfg, email))
+def _sign_in(client: TestClient, email: str, kind: str = "live") -> None:
+    client.cookies.set(auth.SESSION_COOKIE, f"{kind}:{email}")
 
 
 def _same_origin() -> dict[str, str]:
@@ -130,19 +115,32 @@ def test_unauthenticated_post_is_401(client):
     assert client.post("/session/connect", headers=_same_origin()).status_code == 401
 
 
-def test_tampered_or_expired_cookie_is_signed_out(client):
-    good = auth.issue_session(client.cfg, ADMIN)
-    client.cookies.set(auth.SESSION_COOKIE, good[:-2] + "xx")
-    assert client.get("/chats").status_code == 303
-    expired = auth._sign(SECRET, {"e": ADMIN}, -1)
-    client.cookies.set(auth.SESSION_COOKIE, expired, domain="admin.example.test")
+def test_unreadable_session_is_signed_out_and_cleared(client):
+    _sign_in(client, ADMIN, kind="garbage")
+    r = client.get("/chats")
+    assert r.status_code == 303 and r.headers["location"].startswith("/login")
+    assert "max-age=0" in r.headers["set-cookie"].lower()
+
+
+def test_expired_access_token_is_refreshed_and_written_back(client):
+    _sign_in(client, OWNER, kind="expired")
+    r = client.get("/chats")
+    assert r.status_code == 200
+    # (The test client keeps hand-set and server-set cookies apart, so check
+    # what was sent rather than reading the jar.)
+    assert f'{auth.SESSION_COOKIE}="live:{OWNER}"' in r.headers["set-cookie"]
+
+
+def test_a_session_workos_has_ended_stops_working_at_the_next_refresh(client, stub):
+    stub.ended.add(OWNER)
+    _sign_in(client, OWNER, kind="expired")
     assert client.get("/chats").status_code == 303
 
 
-def test_cookie_signed_with_another_secret_is_rejected(client):
-    forged = auth._sign(b"x" * 32, {"e": ADMIN}, 60)
-    client.cookies.set(auth.SESSION_COOKIE, forged)
-    assert client.get("/users").status_code == 303
+def test_a_failing_session_check_signs_out_rather_than_crashing(client, stub, monkeypatch):
+    monkeypatch.setattr(stub, "check_session", AsyncMock(side_effect=RuntimeError("jwks down")))
+    _sign_in(client, OWNER)
+    assert client.get("/chats").status_code == 303
 
 
 # ── login flow ───────────────────────────────────────────────────────────────
@@ -168,7 +166,7 @@ def test_full_login_sets_session_and_returns_to_next(client):
     cookies = r.headers.get_list("set-cookie")
     session = next(c for c in cookies if c.startswith(auth.SESSION_COOKIE))
     assert "HttpOnly" in session and "SameSite=lax" in session and "Secure" in session
-    # The cookie holds the email only; it works on the next request.
+    # The cookie holds the sealed session; it works on the next request.
     assert client.get("/chats").status_code == 200
 
 
@@ -214,14 +212,39 @@ def test_denial_page_escapes_the_email(client, stub):
     assert "<script>alert" not in r.text
 
 
-def test_logout_clears_session_and_does_not_bounce_back_into_login(client):
+def test_logout_ends_the_workos_session_and_clears_the_cookie(client):
+    _sign_in(client, OWNER)
+    r = client.post("/logout", headers=_same_origin())
+    assert r.status_code == 303
+    loc = urlparse(r.headers["location"])
+    assert loc.netloc == "authkit.test" and loc.path == "/logout"
+    query = parse_qs(loc.query)
+    assert query["session_id"] == [f"sid-{OWNER}"]
+    assert query["return_to"] == [f"{BASE}/signed-out"]
+    assert "max-age=0" in r.headers["set-cookie"].lower()
+
+
+def test_logout_without_a_readable_session_still_lands_signed_out(client):
+    _sign_in(client, OWNER, kind="garbage")
+    r = client.post("/logout", headers=_same_origin())
+    assert r.status_code == 303 and r.headers["location"] == "/signed-out"
+    r = client.get("/signed-out")
+    assert r.status_code == 200 and "Signed out" in r.text and "/login" in r.text
+
+
+def test_logout_by_get_only_offers_the_button(client):
     _sign_in(client, OWNER)
     r = client.get("/logout")
-    assert r.status_code == 200 and "Signed out" in r.text
-    assert (
-        "max-age=0" in r.headers["set-cookie"].lower()
-        or "expires" in r.headers["set-cookie"].lower()
-    )
+    assert r.status_code == 200 and 'method="post"' in r.text
+    assert "set-cookie" not in r.headers
+    assert client.get("/chats").status_code == 200
+
+
+def test_cross_site_logout_is_refused(client):
+    _sign_in(client, OWNER)
+    r = client.post("/logout", headers={"origin": "https://evil.test"})
+    assert r.status_code == 403
+    assert client.get("/chats").status_code == 200
 
 
 # ── authorization per route ──────────────────────────────────────────────────
@@ -361,15 +384,28 @@ def test_unconfigured_login_fails_closed_without_an_explicit_opt_out(monkeypatch
         auth.config_from_env()
 
 
+COOKIE_KEY = auth.session_cookie_key(SECRET)
+
+
 def _sdk(org: str | None = "org_1"):
     from workos import AsyncWorkOSClient
 
     return AsyncWorkOSClient(api_key="sk_test", client_id="client_1"), org
 
 
+def _workos(sdk, org) -> auth.WorkOSAuthKitClient:
+    return auth.WorkOSAuthKitClient(sdk, org, cookie_password=COOKIE_KEY)
+
+
+def _access_token(sid: str = "session_1") -> str:
+    import jwt
+
+    return jwt.encode({"sid": sid, "sub": "user_1"}, "k" * 32, algorithm="HS256")
+
+
 def test_workos_authorization_url_shape():
     sdk, org = _sdk()
-    url = auth.WorkOSAuthKitClient(sdk, org).authorization_url(
+    url = _workos(sdk, org).authorization_url(
         redirect_uri="https://a.test/auth/callback", state="n"
     )
     query = parse_qs(urlparse(url).query)
@@ -383,15 +419,27 @@ async def test_workos_exchange_code_maps_the_sdk_response(monkeypatch):
     from types import SimpleNamespace
 
     sdk, org = _sdk()
+    from workos.session import unseal_data
+
+    sdk, org = _sdk()
     response = SimpleNamespace(
-        user=SimpleNamespace(email=" Mixed@Case.com ", email_verified=True),
+        user=SimpleNamespace(id="user_1", email=" Mixed@Case.com ", email_verified=True),
         organization_id="org_1",
+        access_token=_access_token(),
+        refresh_token="refresh_1",
     )
     exchange = AsyncMock(return_value=response)
     monkeypatch.setattr(sdk.user_management, "authenticate_with_code", exchange)
-    user = await auth.WorkOSAuthKitClient(sdk, org).exchange_code("the-code")
+    user = await _workos(sdk, org).exchange_code("the-code")
     exchange.assert_awaited_once_with(code="the-code")
-    assert user == auth.AuthUser("mixed@case.com", True, "org_1")
+    assert (user.email, user.email_verified, user.organization_id) == (
+        "mixed@case.com",
+        True,
+        "org_1",
+    )
+    sealed = unseal_data(user.sealed_session, COOKIE_KEY)
+    assert sealed["refresh_token"] == "refresh_1"
+    assert sealed["user"] == {"id": "user_1", "email": "mixed@case.com"}
 
 
 @pytest.mark.parametrize("error", [WorkOSError("nope"), TransportError("down")])
@@ -399,13 +447,98 @@ async def test_workos_exchange_failures_become_auth_errors(monkeypatch, error):
     sdk, org = _sdk()
     monkeypatch.setattr(sdk.user_management, "authenticate_with_code", AsyncMock(side_effect=error))
     with pytest.raises(auth.AuthError):
-        await auth.WorkOSAuthKitClient(sdk, org).exchange_code("x")
+        await _workos(sdk, org).exchange_code("x")
+
+
+def _sealed(access_token: str | None = None) -> str:
+    from workos.session import seal_session_from_auth_response
+
+    return seal_session_from_auth_response(
+        access_token=access_token or _access_token(),
+        refresh_token="refresh_1",
+        user={"id": "user_1", "email": "Owner@Example.com"},
+        cookie_password=COOKIE_KEY,
+    )
+
+
+def _fake_session(monkeypatch, sdk, authenticated, refreshed=None):
+    from types import SimpleNamespace
+
+    session = SimpleNamespace(
+        authenticate=lambda: authenticated, refresh=AsyncMock(return_value=refreshed)
+    )
+    monkeypatch.setattr(sdk.user_management, "load_sealed_session", lambda **_: session)
+    return session
+
+
+async def test_workos_check_session_accepts_a_valid_access_token(monkeypatch):
+    from types import SimpleNamespace
+
+    sdk, org = _sdk()
+    ok = SimpleNamespace(authenticated=True, user={"email": "Owner@Example.com"})
+    session = _fake_session(monkeypatch, sdk, ok)
+    assert await _workos(sdk, org).check_session("x") == auth.SessionCheck("owner@example.com")
+    session.refresh.assert_not_awaited()
+
+
+async def test_workos_check_session_refreshes_an_expired_access_token(monkeypatch):
+    from types import SimpleNamespace
+
+    from workos.session import AuthenticateWithSessionCookieFailureReason as Reason
+
+    sdk, org = _sdk()
+    expired = SimpleNamespace(authenticated=False, reason=Reason.INVALID_JWT)
+    fresh = SimpleNamespace(
+        authenticated=True, user={"email": "owner@example.com"}, sealed_session="new"
+    )
+    _fake_session(monkeypatch, sdk, expired, fresh)
+    check = await _workos(sdk, org).check_session("x")
+    assert check == auth.SessionCheck("owner@example.com", refreshed="new")
+
+
+async def test_workos_check_session_fails_when_workos_refuses_the_refresh(monkeypatch):
+    from types import SimpleNamespace
+
+    from workos.session import AuthenticateWithSessionCookieFailureReason as Reason
+
+    sdk, org = _sdk()
+    expired = SimpleNamespace(authenticated=False, reason=Reason.INVALID_JWT)
+    refused = SimpleNamespace(authenticated=False, reason=Reason.REFRESH_DENIED)
+    _fake_session(monkeypatch, sdk, expired, refused)
+    assert await _workos(sdk, org).check_session("x") is None
+
+
+async def test_workos_check_session_rejects_an_unreadable_cookie_without_refreshing():
+    sdk, org = _sdk()
+    assert await _workos(sdk, org).check_session("not-a-sealed-session") is None
+
+
+def test_workos_logout_url_carries_the_session_id_even_once_expired():
+    sdk, org = _sdk()
+    url = _workos(sdk, org).logout_url(_sealed(), return_to="https://a.test/signed-out")
+    assert url is not None
+    query = parse_qs(urlparse(url).query)
+    assert urlparse(url).path.endswith("/user_management/sessions/logout")
+    assert query["session_id"] == ["session_1"]
+    assert query["return_to"] == ["https://a.test/signed-out"]
+
+
+def test_workos_logout_url_is_none_for_an_unreadable_cookie():
+    sdk, org = _sdk()
+    assert _workos(sdk, org).logout_url("garbage", return_to="https://a.test/x") is None
+
+
+def test_session_cookie_key_is_a_fernet_key_tied_to_the_secret():
+    from cryptography.fernet import Fernet
+
+    Fernet(auth.session_cookie_key(SECRET))  # raises if not a valid key
+    assert auth.session_cookie_key(SECRET) != auth.session_cookie_key(b"t" * 32)
 
 
 def test_a_cookie_for_one_purpose_is_not_valid_for_another():
-    state_cookie = auth._sign(SECRET, {"e": ADMIN}, 60, auth._STATE_PURPOSE)
-    assert auth._unsign(SECRET, state_cookie) is None  # not accepted as a session
-    assert auth._unsign(SECRET, state_cookie, auth._STATE_PURPOSE) is not None
+    other = auth._sign(SECRET, {"e": ADMIN}, 60, "something-else")
+    assert auth._unsign(SECRET, other) is None  # not accepted as a login state
+    assert auth._unsign(SECRET, other, "something-else") is not None
 
 
 def test_signed_payload_round_trip_and_expiry():

@@ -12,6 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fake_waha import FakeWaha
 from starlette.testclient import TestClient
+from stub_authkit import StubAuthKit
 
 import botsapp.admin.app as admin_app
 import botsapp.admin.auth as auth
@@ -79,7 +80,7 @@ def client(monkeypatch, tmp_path, directory) -> Iterator[TestClient]:
     monkeypatch.setenv("WAHA_URL", "http://fake")
     monkeypatch.setenv("WAHA_API_KEY", "fake-key")
     cfg = auth.AdminAuthConfig(
-        client=None, secret=b"s" * 32, base_url=BASE, directory=directory, dev_user=None
+        client=StubAuthKit(), secret=b"s" * 32, base_url=BASE, directory=directory, dev_user=None
     )
     monkeypatch.setattr(auth, "config_from_env", lambda: cfg)
     with TestClient(admin_app.app, base_url=BASE, follow_redirects=False) as c:
@@ -94,7 +95,7 @@ def client(monkeypatch, tmp_path, directory) -> Iterator[TestClient]:
         state.key_manager = KeyManager(
             state.db, c.waha, SecretBox([Fernet.generate_key().decode()])
         )
-        c.cookies.set(auth.SESSION_COOKIE, auth.issue_session(cfg, ADMIN))
+        c.cookies.set(auth.SESSION_COOKIE, f"live:{ADMIN}")
         yield c
 
 
@@ -327,7 +328,7 @@ async def test_demoting_another_admin_leaves_the_caller_as_admin(client, directo
 
 async def test_members_cannot_reach_the_page(client):
     _post(client, "/users/invite", email=MEMBER, role="member")
-    client.cookies.set(auth.SESSION_COOKIE, auth.issue_session(client.cfg, MEMBER))
+    client.cookies.set(auth.SESSION_COOKIE, f"live:{MEMBER}")
     assert client.get("/users").status_code == 403
     assert _post(client, "/users/invite", email="x@example.com", role="member").status_code == 403
 
@@ -335,7 +336,7 @@ async def test_members_cannot_reach_the_page(client):
 async def test_admin_demoted_in_workos_is_stopped_even_with_a_valid_cookie(client, directory):
     _post(client, "/users/invite", email=OTHER_ADMIN, role="admin")
     directory.members[OTHER_ADMIN] = "admin"
-    client.cookies.set(auth.SESSION_COOKIE, auth.issue_session(client.cfg, OTHER_ADMIN))
+    client.cookies.set(auth.SESSION_COOKIE, f"live:{OTHER_ADMIN}")
     directory.members[OTHER_ADMIN] = "member"  # demoted in the WorkOS dashboard
     r = _post(client, "/users/invite", email="x@example.com", role="member")
     assert r.status_code == 403

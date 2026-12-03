@@ -12,7 +12,11 @@
 #   base-url defaults to http://localhost:8000 for staging,
 #   and must be passed explicitly for production (your Fly mcp-server URL).
 #   admin-base-url (optional) also registers the admin UI's login redirect
-#   (<admin-base-url>/auth/callback, docs/decisions/0026).
+#   (<admin-base-url>/auth/callback, docs/decisions/0026) and its sign-out
+#   return page as the environment's default logout URI
+#   (<admin-base-url>/signed-out, docs/decisions/0037). On Fly that's
+#   https://<app>.fly.dev/admin (the /admin prefix, 0028). Note `logout-uris
+#   set` replaces the environment's whole logout-URI list.
 #
 # NOT covered by this script — neither is a `workos` CLI operation at all
 # (confirmed against `workos --help --json`); both are WorkOS-MCP-server-only
@@ -26,7 +30,7 @@ set -euo pipefail
 
 # botsapp project environment IDs (workos project list --json)
 STAGING_ENV_ID="environment_01M1TNTVVC7GW4KT3XQ4SX8WJ9"      # mystical-goal-76-staging.authkit.app
-PRODUCTION_ENV_ID="environment_01M1TNTWAHFZ0D06KHVYVRYHJ6"   # charming-van-23.authkit.app
+PRODUCTION_ENV_ID="environment_01M1TNTWAHFZ0D06KHVYVRYHJ6"   # botsapp.authkit.app (was charming-van-23)
 
 target="${1:?usage: workos/apply.sh <staging|production> [base-url]}"
 case "$target" in
@@ -47,7 +51,11 @@ esac
 export WORKOS_MODE=agent
 workos config redirect add "${base_url}/oauth2/callback" --environment-id "$env_id" --json
 if [ -n "${3:-}" ]; then
-  workos config redirect add "${3%/}/auth/callback" --environment-id "$env_id" --json
+  admin_url="${3%/}"
+  workos config redirect add "${admin_url}/auth/callback" --environment-id "$env_id" --json
+  workos authkit logout-uris set --uri "${admin_url}/signed-out" \
+    --default "${admin_url}/signed-out" --environment-id "$env_id" --json
 fi
 workos config homepage-url set "$base_url" --environment-id "$env_id" --json
 workos authkit redirect-uris list --environment-id "$env_id" --json
+workos authkit logout-uris list --environment-id "$env_id" --json
