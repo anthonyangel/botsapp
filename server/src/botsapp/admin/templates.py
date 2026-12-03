@@ -1217,7 +1217,7 @@ def _account_card(row: dict[str, Any], current: str) -> str:
         <p class="note">id <code>{html.escape(row["id"])}</code> · owner
           {html.escape(row["owner"])}</p>
         {pairing}
-        <div>{_select_account_form(row["id"], label="Use this account for Chats")}</div>
+        <div>{_select_account_form(row["id"], label="Open chats →", next_url=p("/chats"))}</div>
         {key_block}
         <div class="wa-stack wa-gap-xs"><b>Shared with</b>{grants}</div>
         {grant_form}
@@ -1269,8 +1269,9 @@ def session_page(
     shared_list = ""
     if shared:
         items = "".join(
-            f'<div class="wa-cluster wa-gap-xs">{_select_account_form(i, label=label)}'
-            f"<span>shared by {html.escape(owner)}</span></div>"
+            f'<div class="wa-cluster wa-gap-xs"><strong>{html.escape(label)}</strong>'
+            f"<span>shared by {html.escape(owner)}</span>"
+            f"{_select_account_form(i, label='Open chats →', next_url=p('/chats'))}</div>"
             for i, label, owner in shared
         )
         shared_list = f'<h2>Shared with you</h2><div class="wa-stack wa-gap-xs">{items}</div>'
