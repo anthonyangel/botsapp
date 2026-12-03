@@ -23,6 +23,7 @@ Route policy (``_policy``):
 
 * ``/users``                                    — admins only
 * ``/accounts/create``, ``/accounts/*/delete``, ``/accounts/*/key/*`` — admins only
+* ``/me`` (your profile and MCP setup) — any user
 * ``/`` (and legacy ``/accounts``), plus the rest of ``/accounts*`` (grant,
   revoke, select, session/*) — any user; handlers check that the account in
   the path is theirs (owner) or that they are an admin (``_manageable``) for
@@ -118,6 +119,9 @@ class SessionCheck:
 
     email: str
     refreshed: str | None = None
+    # Display only (the header's avatar menu, /me): never used to authorize.
+    name: str = ""
+    picture: str = ""
 
 
 class AuthKitClient(Protocol):
@@ -140,6 +144,20 @@ def session_cookie_key(secret: bytes) -> str:
     session secret so there's no second secret to provision."""
     digest = hmac.new(secret, b"botsapp-admin-workos-session", hashlib.sha256).digest()
     return base64.urlsafe_b64encode(digest).decode()
+
+
+def _profile_of(user: dict[str, Any] | None) -> tuple[str, str]:
+    """(display name, https photo URL) from a WorkOS user, either possibly empty.
+    The photo is whatever the sign-in provider gave WorkOS (e.g. Google's)."""
+    user = user or {}
+    parts = (user.get("first_name"), user.get("last_name"))
+    name = " ".join(x.strip() for x in parts if isinstance(x, str) and x.strip())
+    if not name and isinstance(user.get("name"), str):
+        name = user["name"].strip()
+    picture = user.get("profile_picture_url")
+    if not isinstance(picture, str) or not picture.startswith("https://"):
+        picture = ""
+    return name, picture
 
 
 def _email_of(user: dict[str, Any] | None) -> str | None:
@@ -180,7 +198,13 @@ class WorkOSAuthKitClient:
             access_token=response.access_token,
             refresh_token=response.refresh_token,
             # Only what this app reads; a refresh replaces it with WorkOS's copy.
-            user={"id": response.user.id, "email": email},
+            user={
+                "id": response.user.id,
+                "email": email,
+                "first_name": response.user.first_name,
+                "last_name": response.user.last_name,
+                "profile_picture_url": response.user.profile_picture_url,
+            },
             cookie_password=self._cookie_password,
         )
         return AuthUser(
@@ -198,8 +222,7 @@ class WorkOSAuthKitClient:
         # signing keys over the network, so keep it off the event loop.
         result = await asyncio.to_thread(session.authenticate)
         if result.authenticated:
-            email = _email_of(getattr(result, "user", None))
-            return SessionCheck(email) if email else None
+            return self._check(result)
         if (
             getattr(result, "reason", None)
             != AuthenticateWithSessionCookieFailureReason.INVALID_JWT
@@ -207,13 +230,31 @@ class WorkOSAuthKitClient:
             return None  # unreadable cookie (e.g. one from before 0037): sign in again
         # An expired (or otherwise rejected) access token: ask WorkOS for a new
         # one. This is where a session WorkOS has ended is noticed.
-        refreshed = await session.refresh()
+        refreshed = await session.refresh(organization_id=self._organization_id)
         if not refreshed.authenticated:
             logger.info("admin session refresh refused: %s", getattr(refreshed, "reason", "?"))
             return None
-        email = _email_of(getattr(refreshed, "user", None))
-        new_sealed = getattr(refreshed, "sealed_session", None)
-        return SessionCheck(email, new_sealed) if email else None
+        return self._check(refreshed, getattr(refreshed, "sealed_session", None))
+
+    def _check(self, result: Any, refreshed: str | None = None) -> SessionCheck | None:
+        email = self._accepted_email(result)
+        if not email:
+            return None
+        return SessionCheck(email, refreshed, *_profile_of(getattr(result, "user", None)))
+
+    def _accepted_email(self, result: Any) -> str | None:
+        """The session's email if it still passes the callback's identity
+        checks: the configured organization, and an email not known to be
+        unverified. (The sign-in cookie's minimal user carries no
+        ``email_verified``; WorkOS's copy after a refresh does.)"""
+        if self._organization_id and getattr(result, "organization_id", None) != (
+            self._organization_id
+        ):
+            return None
+        user = getattr(result, "user", None) or {}
+        if user.get("email_verified") is False:
+            return None
+        return _email_of(user)
 
     def logout_url(self, sealed: str, *, return_to: str) -> str | None:
         # The session id is the access token's `sid` claim. The token may have
@@ -380,7 +421,7 @@ def _policy(path: str) -> str:
         return "admin"
     if path.startswith("/accounts/") and "/key/" in path:
         return "admin"
-    if path == "/" or path.startswith("/accounts"):
+    if path in ("/", "/me") or path.startswith("/accounts"):
         return "user"  # the handlers check ownership of the account in the path
     return "member"
 
@@ -462,6 +503,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         token = templates.nav.set(
             templates.NavContext(
                 email=email,
+                name=identity.name if identity else "",
+                picture=identity.picture if identity else "",
                 is_admin=bool(user["is_admin"]),
                 accounts=tuple((a["id"], a["label"] or a["id"]) for a in selectable),
                 account=account_id or "",

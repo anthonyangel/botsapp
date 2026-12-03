@@ -616,3 +616,19 @@ def test_force_repair_reports_a_failed_delete(client):
     client.bridge.delete_session.side_effect = RuntimeError("WAHA DELETE → 500")
     r = client.post("/accounts/default/session/reset", follow_redirects=False)
     assert "error=" in r.headers["location"]
+
+
+@pytest.mark.parametrize(
+    ("name", "email", "expected"),
+    [
+        ("Ada Lovelace", "a@x.com", "AL"),
+        ("Ada King Lovelace", "a@x.com", "AL"),
+        ("Ada", "a@x.com", "A"),
+        ("", "zed@x.com", "Z"),
+        ("", "", ""),
+    ],
+)
+def test_initials(name, email, expected):
+    from botsapp.admin.templates import initials
+
+    assert initials(name, email) == expected

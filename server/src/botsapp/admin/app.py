@@ -550,6 +550,7 @@ async def create_label(request: Request) -> Response:
 app = Starlette(
     routes=[
         Route(p("/"), accounts.session_index),
+        Route(p("/me"), accounts.me_index),
         Route(p("/chats"), chats_index),
         Route(p("/chats/{jid}/allow"), toggle_allowed, methods=["POST"]),
         Route(p("/chats/{jid}/metadata"), save_metadata, methods=["POST"]),

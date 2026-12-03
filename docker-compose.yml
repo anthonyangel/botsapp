@@ -98,6 +98,8 @@ services:
       WORKOS_API_KEY: ${WORKOS_API_KEY:-}
       WORKOS_ORG_ID: ${WORKOS_ORG_ID:-}
       ADMIN_BASE_URL: ${ADMIN_BASE_URL:-http://localhost:8100}
+      # Shown on /me as the Claude connector address.
+      MCP_BASE_URL: ${MCP_BASE_URL:-http://localhost:8000}
       BOTSAPP_SESSION_SECRET: ${BOTSAPP_SESSION_SECRET:-}
     volumes:
       - metadata-data:/app/data
