@@ -20,7 +20,7 @@ dependencies = [
     "phonenumbers>=9.0.44",
     "workos>=10.9.0",
     "itsdangerous>=2.2",
-    "cryptography>=50.0.2",
+    "cryptography>=51.0.1",
     "elevenlabs>=2.81.0",
 ]
 
