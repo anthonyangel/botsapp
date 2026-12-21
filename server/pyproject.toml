@@ -18,7 +18,7 @@ dependencies = [
     # region from a chat's E.164 jid via the same calling-code table
     # libphonenumber uses — no network call, no API key.
     "phonenumbers>=9.0.45",
-    "workos>=10.9.0",
+    "workos>=11.1.0",
     "itsdangerous>=2.2",
     "cryptography>=50.0.2",
     "elevenlabs>=2.85.0",

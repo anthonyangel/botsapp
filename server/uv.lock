@@ -321,7 +321,7 @@ requires-dist = [
     { name = "starlette", specifier = ">=1.11.2" },
     { name = "ty", marker = "extra == 'dev'", specifier = ">=1.5.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.58.0" },
-    { name = "workos", specifier = ">=10.9.0" },
+    { name = "workos", specifier = ">=11.1.0" },
 ]
 provides-extras = ["dev"]
 
