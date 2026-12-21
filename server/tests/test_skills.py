@@ -1,0 +1,33 @@
+"""The Agent Skills this server publishes over MCP (docs/decisions/0039)."""
+
+import re
+
+from fastmcp import Client, FastMCP
+from fastmcp.skills.provider import SkillsDirectoryProvider
+
+from botsapp.app import _SKILLS_DIR, mcp
+
+SKILL = _SKILLS_DIR / "whatsapp-reading" / "SKILL.md"
+
+
+async def test_skill_is_served_as_a_resource():
+    server = FastMCP("test", providers=[SkillsDirectoryProvider(_SKILLS_DIR)])
+    async with Client(server) as client:
+        uris = {str(r.uri) for r in await client.list_resources()}
+        assert "skill://whatsapp-reading/SKILL.md" in uris
+        content = await client.read_resource("skill://whatsapp-reading/SKILL.md")
+        assert "read-only" in content[0].text
+
+
+def test_real_server_registers_the_skills_provider():
+    assert any(isinstance(p, SkillsDirectoryProvider) for p in mcp.providers)
+
+
+async def test_skill_only_names_tools_that_exist():
+    # Keeps the skill from drifting when a tool is renamed or removed.
+    tools = {t.name for t in await mcp.list_tools(run_middleware=False)}
+    named = set(re.findall(r"`([a-z_]+)(?:\(|`)", SKILL.read_text()))
+    fields = {"message_id", "next_offset", "sender_name"}  # result fields, not tools
+    candidates = {n for n in named if "_" in n} - fields
+    assert {"list_accounts", "choose_group", "get_media"} <= candidates
+    assert candidates <= tools, candidates - tools
