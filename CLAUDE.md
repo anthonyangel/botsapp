@@ -15,7 +15,7 @@ change, deploy topology, storage choice), **add a new numbered decision
 record** rather than just changing code — supersede old records explicitly
 (state which parts) rather than deleting them; the log is meant to stay an
 honest history, not just the current state. `docs/decisions/README.md` has
-been kept in date order, current through 0038.
+been kept in date order, current through 0039.
 
 There is no `docs/plans/` anymore — implementation plans are deleted once
 landed, on purpose (see the convention note in [docs/decisions/README.md](docs/decisions/README.md)):
@@ -70,6 +70,8 @@ Three logical services, two Fly apps once deployed ([0013](docs/decisions/0013-s
   and managed from the admin UI's Users page (not an env var — see
   [0015](docs/decisions/0015-email-allowlist-in-db.md)), no Google/Cloudflare
   in the stack — see [0005](docs/decisions/0005-authkit-oauth-provider.md), [0010](docs/decisions/0010-drop-cloudflare-two-provider-deploy.md), [0011](docs/decisions/0011-jwt-template-drops-workostokenverifier.md), [0012](docs/decisions/0012-authkitprovider-issuer-trailing-slash-bug.md) (open bug).
+- The MCP server also publishes an Agent Skill (`server/src/botsapp/skills/`, [0039](docs/decisions/0039-skills-over-mcp.md))
+  with usage guidance; the safety rules stay in the server instructions too.
 - Deploy target is Fly.io, plain `fly launch`/`fly deploy` against `server/Dockerfile`
   — no `fly mcp *` tooling, no multi-tenant blueprint, see [0002](docs/decisions/0002-flyio-hosting-mechanics.md).
 

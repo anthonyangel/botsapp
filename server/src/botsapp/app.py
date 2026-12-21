@@ -9,12 +9,14 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import AuthorizationError
 from fastmcp.server.auth import AuthContext, AuthProvider, restrict_tag
 from fastmcp.server.auth.providers.workos import AuthKitProvider
 from fastmcp.server.middleware import AuthMiddleware
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from mcp.types import Icon
 
 import botsapp.state as state
@@ -169,6 +171,10 @@ of a voice note, or return a short-lived download link for documents and \
 video. Both are labeled as such and neither is the original message.
 """
 
+# Agent Skills served over MCP (0039). Plain files in the package, so they ship in
+# the wheel and the Docker image's `COPY src/` with no extra build step.
+_SKILLS_DIR = Path(__file__).parent / "skills"
+
 mcp = FastMCP(
     "whatsapp",
     instructions=_INSTRUCTIONS,
@@ -176,4 +182,5 @@ mcp = FastMCP(
     icons=[_WHATSAPP_ICON],
     auth=_build_auth(),
     middleware=[AuthMiddleware(auth=_build_auth_checks()), WahaScopeMiddleware()],
+    providers=[SkillsDirectoryProvider(_SKILLS_DIR)],
 )
