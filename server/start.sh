@@ -39,15 +39,18 @@ MCP_PID=$!
 # Before 0028, mcp-server was execed as PID 1, so Fly's health checks and
 # restart policy watched it directly: if it died, the whole Machine
 # restarted, taking admin-ui with it rather than limping on half-alive.
-# Caddy is PID 1 now and would happily keep answering health checks while
+# Caddy is the main process now and would happily keep answering health checks while
 # proxying into a dead backend, so reproduce that guarantee explicitly: if
 # either backend exits, bring the container down so Fly restarts it.
 #
-# `kill -0` alone is not enough: Caddy is PID 1 (exec'd below) and never reaps
+# `kill -0` alone is not enough: Caddy (exec'd below) never reaps
 # the children this script started, so a backend that dies (e.g. OOM-killed)
 # becomes a zombie, and `kill -0` still succeeds on a zombie. That left the
 # Machine "started" with mcp-server dead and every /mcp request a 502. So
 # read the state from /proc and treat zombies (Z) and dead (X) as exited.
+#
+# Signal $$, not PID 1: on Fly, PID 1 is Fly's own init, not Caddy. $$ is this
+# script's PID (also inside the subshell below), which `exec caddy` keeps.
 alive() {
   [ -r "/proc/$1/status" ] || return 1
   case "$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/$1/status" 2>/dev/null)" in
@@ -60,7 +63,7 @@ alive() {
     sleep 2
   done
   echo "start.sh: a backend process exited; stopping the container" >&2
-  kill -TERM 1 2>/dev/null || true
+  kill -TERM "$$" 2>/dev/null || true
 ) &
 
 # Caddy: the only thing Fly's public [http_service] (port 8000) ever
