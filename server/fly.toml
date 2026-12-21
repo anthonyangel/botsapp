@@ -25,6 +25,12 @@ primary_region = "fra"
   min_machines_running = 1
   processes = ["app"]
 
+# start.sh stops the container when a backend dies. Caddy may then exit 0,
+# which the "on-failure" policy would not restart.
+[[restart]]
+  policy = "always"
+  processes = ["app"]
+
 [[mounts]]
   source = "botsapp_data"
   destination = "/app/data"
