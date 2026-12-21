@@ -26,6 +26,7 @@ from botsapp.bridge_factory import (
 )
 from botsapp.db import DatabaseManager
 from botsapp.secretbox import SecretBox
+from botsapp.skill_log import SkillReadLogMiddleware
 from botsapp.tool_scopes import WahaScopeMiddleware
 
 logger = logging.getLogger(__name__)
@@ -153,6 +154,9 @@ _WHATSAPP_ICON = Icon(
 _INSTRUCTIONS = """\
 Read-only access to the owner's WhatsApp. Nothing can be sent, edited or deleted.
 
+Skill: before using these tools, read the ``whatsapp-reading`` skill. It says how to
+find groups and read messages. The rules below hold with or without it.
+
 Visibility: only chats the owner has explicitly allowlisted in the admin UI \
 exist as far as this server is concerned. A chat that is not allowlisted is \
 indistinguishable from one that does not exist, so an empty result means \
@@ -181,6 +185,10 @@ mcp = FastMCP(
     lifespan=lifespan,
     icons=[_WHATSAPP_ICON],
     auth=_build_auth(),
-    middleware=[AuthMiddleware(auth=_build_auth_checks()), WahaScopeMiddleware()],
+    middleware=[
+        AuthMiddleware(auth=_build_auth_checks()),
+        WahaScopeMiddleware(),
+        SkillReadLogMiddleware(),
+    ],
     providers=[SkillsDirectoryProvider(_SKILLS_DIR)],
 )

@@ -43,3 +43,16 @@ new provider is used here. The `fastmcp>=4.2.10` bump (#107) landed first.
   in-memory client round trip is tested. Skills also depend on plan and, on Team plans, an admin setting.
 - The skill is guidance, not enforcement. The allowlist and the `restrict_tag` block on outbound tools
   remain the actual guarantees.
+
+## Update (2026-12-21): the skill isn't loaded unprompted, so the instructions point to it
+
+First live use in claude.ai: the skill is discovered and loads correctly as
+`Botsapp_MCP:whatsapp-reading`, but the model did not load it on its own for a group-reading request.
+It only did after being asked, and in the meantime skipped the tag lookup and `choose_group`.
+
+- `_INSTRUCTIONS` now has one line telling the client to read `whatsapp-reading` before using the tools.
+  The safety rules stay in the instructions in full; the skill is still not relied on for them.
+- `SkillReadLogMiddleware` (`skill_log.py`) logs `skill read: <uri>` at INFO for each read of a
+  `skill://` resource, and nothing about the caller, so whether clients load the skill unprompted can
+  be checked in the server logs.
+- Still unverified: whether the instruction line makes clients load the skill by themselves.
