@@ -5,23 +5,23 @@ description = "WhatsApp MCP Server using WAHA bridge"
 requires-python = ">=3.13"
 dependencies = [
     "fastmcp>=4.2.10",
-    "uvicorn[standard]>=0.55.0",
+    "uvicorn[standard]>=0.58.0",
     "aiosqlite>=0.22.1",
     "aiohttp>=3.14.5",
     "python-dotenv>=1.2.4",
     "pydantic>=2.14.4",
     "aiosql>=16.2",
-    "starlette>=1.10.0",
-    "python-multipart>=0.0.34",
-    "boto3>=1.44.18",
+    "starlette>=1.11.2",
+    "python-multipart>=0.0.37",
+    "boto3>=1.45.5",
     # Country-flag column on the admin UI's Chats tab: derives an ISO
     # region from a chat's E.164 jid via the same calling-code table
     # libphonenumber uses — no network call, no API key.
-    "phonenumbers>=9.0.44",
+    "phonenumbers>=9.0.45",
     "workos>=10.9.0",
     "itsdangerous>=2.2",
     "cryptography>=50.0.2",
-    "elevenlabs>=2.81.0",
+    "elevenlabs>=2.85.0",
 ]
 
 [project.optional-dependencies]
