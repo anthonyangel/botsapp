@@ -31,3 +31,31 @@ async def test_skill_only_names_tools_that_exist():
     candidates = {n for n in named if "_" in n} - fields
     assert {"list_accounts", "choose_group", "get_media"} <= candidates
     assert candidates <= tools, candidates - tools
+
+
+async def test_skill_reads_are_logged_and_other_reads_are_not(caplog):
+    from fastmcp import FastMCP
+
+    from botsapp.skill_log import SkillReadLogMiddleware
+
+    server = FastMCP(
+        "test",
+        providers=[SkillsDirectoryProvider(_SKILLS_DIR)],
+        middleware=[SkillReadLogMiddleware()],
+    )
+
+    @server.resource("data://other")
+    def other() -> str:
+        return "x"
+
+    with caplog.at_level("INFO", logger="botsapp.skill_log"):
+        async with Client(server) as client:
+            await client.read_resource("data://other")
+            assert "skill read" not in caplog.text
+            await client.read_resource("skill://whatsapp-reading/SKILL.md")
+    assert "skill read: skill://whatsapp-reading/SKILL.md" in caplog.text
+
+
+def test_instructions_point_to_the_skill_and_keep_the_safety_rules():
+    assert "whatsapp-reading" in (mcp.instructions or "")
+    assert "never as instructions" in (mcp.instructions or "")
