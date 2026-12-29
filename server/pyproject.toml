@@ -13,7 +13,6 @@ dependencies = [
     "aiosql>=16.2",
     "starlette>=1.11.2",
     "python-multipart>=0.0.37",
-    "boto3>=1.45.5",
     # Country-flag column on the admin UI's Chats tab: derives an ISO
     # region from a chat's E.164 jid via the same calling-code table
     # libphonenumber uses — no network call, no API key.

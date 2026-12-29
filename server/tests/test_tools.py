@@ -71,6 +71,12 @@ def _dump(result):
 # ── Read tools ────────────────────────────────────────────────────────────────
 
 
+@pytest.fixture(autouse=True)
+def no_media_links(monkeypatch):
+    """get_media embeds the file unless a test says a link can be made."""
+    monkeypatch.setattr("botsapp.tools.media_links.publish", AsyncMock(return_value=None))
+
+
 async def test_list_chats_delegates_to_message_store(mock_message_store: AsyncMock):
     mock_message_store.get_chats.return_value = [{"jid": "1@g.us", "name": "Alice"}]
     result = _dump(await list_chats(limit=10))
@@ -1033,10 +1039,10 @@ async def test_get_media_falls_back_to_real_extension_for_office_doc_without_fil
     assert result.to_resource_content().resource.uri == "file:///resource.pptx"
 
 
-async def test_get_media_returns_presigned_link_for_document_when_tigris_configured(
+async def test_get_media_returns_presigned_link_for_document_when_a_link_can_be_made(
     mock_db: AsyncMock, mock_message_store: AsyncMock, monkeypatch
 ):
-    # When object_storage.upload_and_presign succeeds, a document should
+    # When media_links.publish succeeds, a document should
     # come back as a plain-text download link rather than an embedded File
     # blob — some MCP clients reject the blob outright based on its
     # mimetype (confirmed live for a PowerPoint attachment), but every
@@ -1048,8 +1054,8 @@ async def test_get_media_returns_presigned_link_for_document_when_tigris_configu
         "mimetype": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "filename": "Q4 Slides.pptx",
     }
-    upload_mock = AsyncMock(return_value="https://fly.storage.tigris.dev/fake-presigned-url")
-    monkeypatch.setattr("botsapp.tools.upload_and_presign", upload_mock)
+    publish_mock = AsyncMock(return_value="https://bot.example/media/token/file")
+    monkeypatch.setattr("botsapp.tools.media_links.publish", publish_mock)
 
     result = await get_media(message_id="M1")
 
@@ -1057,16 +1063,16 @@ async def test_get_media_returns_presigned_link_for_document_when_tigris_configu
     description, link = result
     assert isinstance(description, str) and "Q4 Slides.pptx" in description
     assert isinstance(link, ResourceLink)
-    assert str(link.uri) == "https://fly.storage.tigris.dev/fake-presigned-url"
+    assert str(link.uri) == "https://bot.example/media/token/file"
     assert link.name == "Q4 Slides.pptx"
-    upload_mock.assert_awaited_once_with(
+    publish_mock.assert_awaited_once_with(
         b"fake-pptx-bytes",
         "Q4 Slides.pptx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     )
 
 
-async def test_get_media_returns_presigned_link_for_video_when_tigris_configured(
+async def test_get_media_returns_presigned_link_for_video_when_a_link_can_be_made(
     mock_db: AsyncMock, mock_message_store: AsyncMock, monkeypatch
 ):
     # Video hits the same no-dedicated-content-type path as documents.
@@ -1078,8 +1084,8 @@ async def test_get_media_returns_presigned_link_for_video_when_tigris_configured
         "filename": None,
     }
     monkeypatch.setattr(
-        "botsapp.tools.upload_and_presign",
-        AsyncMock(return_value="https://fly.storage.tigris.dev/fake-video-url"),
+        "botsapp.tools.media_links.publish",
+        AsyncMock(return_value="https://bot.example/media/token/video"),
     )
 
     result = await get_media(message_id="M1")
@@ -1087,14 +1093,14 @@ async def test_get_media_returns_presigned_link_for_video_when_tigris_configured
     assert isinstance(result, list)
     _, link = result
     assert isinstance(link, ResourceLink)
-    assert str(link.uri) == "https://fly.storage.tigris.dev/fake-video-url"
+    assert str(link.uri) == "https://bot.example/media/token/video"
     assert link.mimeType == "video/mp4"
 
 
-async def test_get_media_falls_back_to_file_when_tigris_upload_fails(
+async def test_get_media_falls_back_to_file_when_no_link_can_be_made(
     mock_db: AsyncMock, mock_message_store: AsyncMock, monkeypatch
 ):
-    # upload_and_presign is best-effort — a configured-but-failing upload
+    # media_links.publish is best-effort — a configured-but-failing upload
     # (bad credentials, network error, ...) must not break get_media.
     mock_message_store.get_message_chat_jid.return_value = "allowed@g.us"
     mock_db.list_allowed_jids.return_value = {"allowed@g.us"}
@@ -1104,7 +1110,7 @@ async def test_get_media_falls_back_to_file_when_tigris_upload_fails(
         "mimetype": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "filename": "Q4 Slides.pptx",
     }
-    monkeypatch.setattr("botsapp.tools.upload_and_presign", AsyncMock(return_value=None))
+    monkeypatch.setattr("botsapp.tools.media_links.publish", AsyncMock(return_value=None))
 
     result = await get_media(message_id="M1")
 

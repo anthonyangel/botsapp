@@ -30,6 +30,8 @@ Do this when the user asks to set up or schedule a digest, not on a scheduled ru
    create the daily task once the user agrees. Give it only the WhatsApp
    connector: it reads other people's messages with nobody watching. If you have
    no such tool, give the user the prompt to paste into a new scheduled task.
+5. Documents and videos arrive as links on this server's host. If the client
+   limits network access, tell the user to allow that host so runs can open them.
 
 ## Running a digest
 
