@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tags</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; padding: 12px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+  input[type=text], input[type=search] { font: inherit; padding: 4px 8px; }
+  button { font: inherit; padding: 3px 10px; cursor: pointer; }
+  button[aria-pressed=true] { font-weight: 700; outline: 2px solid; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 4px; border-top: 1px solid #8884; vertical-align: middle; }
+  .tag { display: inline-flex; gap: 4px; border: 1px solid #8888; border-radius: 10px; padding: 0 8px; margin-right: 4px; }
+  .tag button { border: 0; background: none; padding: 0; color: inherit; }
+  .muted { opacity: .7; }
+  #error { color: #d33; }
+</style>
+</head>
+<body>
+<p id="error" role="alert"></p>
+<div class="bar"><input type="search" id="search" placeholder="Filter by name" aria-label="Filter by name"></div>
+<div class="bar" id="tagbar"></div>
+<div class="bar" id="tagtools" hidden>
+  <input type="text" id="rename" aria-label="New name for this tag" placeholder="New name">
+  <button id="rename-go">Rename tag</button>
+  <button id="delete-go">Delete tag</button>
+</div>
+<div class="bar">
+  <input type="text" id="bulk" placeholder="Tag" aria-label="Tag for selected chats">
+  <button id="bulk-add">Add to selected</button>
+  <button id="bulk-remove">Remove from selected</button>
+  <span class="muted" id="count"></span>
+</div>
+<table>
+  <thead><tr>
+    <th><input type="checkbox" id="all" aria-label="Select all shown"></th>
+    <th>Chat</th><th>Digest</th><th>Tags</th>
+  </tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<p class="muted" id="instructions"></p>
+<script type="module">
+import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@2.2.0/dist/src/app-with-deps.js";
+
+// Chat names and tags are untrusted: everything is rendered with textContent.
+const $ = (id) => document.getElementById(id);
+const app = new App({ name: "botsapp-tags", version: "1.0.0" });
+const DIGEST = "digest";
+let board = null;
+let activeTag = null;
+let busy = false;
+let deleteArmed = false;
+const selected = new Set();
+
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+const has = (chat, tag) => chat.tags.some((t) => same(t, tag));
+const shown = () => {
+  const q = $("search").value.trim().toLowerCase();
+  return board.chats.filter((c) =>
+    (!q || c.name.toLowerCase().includes(q)) && (!activeTag || has(c, activeTag)));
+};
+const el = (tag, text, attrs = {}) => {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  return node;
+};
+
+function allTags() {
+  const found = new Map();
+  for (const c of board.chats) {
+    for (const t of c.tags) {
+      const key = t.toLowerCase();
+      const entry = found.get(key) ?? { name: t, count: 0 };
+      entry.count += 1;
+      found.set(key, entry);
+    }
+  }
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function render() {
+  if (!board) return;
+  const tags = allTags();
+  if (activeTag && !tags.some((t) => same(t.name, activeTag))) activeTag = null;
+  $("tagbar").replaceChildren(...tags.map((t) => {
+    const b = el("button", `${t.name} (${t.count})`, { "aria-pressed": String(!!activeTag && same(t.name, activeTag)) });
+    b.onclick = () => { activeTag = activeTag && same(t.name, activeTag) ? null : t.name; deleteArmed = false; render(); };
+    return b;
+  }));
+  // "digest" is what the digest looks for, so it can't be renamed or deleted here.
+  $("tagtools").hidden = !activeTag || same(activeTag, DIGEST);
+  $("delete-go").textContent = deleteArmed ? "Click again to delete" : "Delete tag";
+
+  const rows = shown();
+  $("rows").replaceChildren(...rows.map((c) => {
+    const tr = el("tr");
+    const pick = el("input", undefined, { type: "checkbox", "aria-label": `Select ${c.name}` });
+    pick.checked = selected.has(c.jid);
+    pick.onchange = () => { pick.checked ? selected.add(c.jid) : selected.delete(c.jid); renderCount(); };
+    const digest = el("td");
+    if (c.kind === "group") {
+      const box = el("input", undefined, { type: "checkbox", "aria-label": `Include ${c.name} in the digest` });
+      box.checked = has(c, DIGEST);
+      box.onchange = () => change([c.jid], box.checked ? [DIGEST] : [], box.checked ? [] : [DIGEST]);
+      digest.append(box);
+    }
+    const chips = el("td");
+    for (const t of c.tags.filter((t) => !same(t, DIGEST))) {
+      const chip = el("span", t, { class: "tag" });
+      const x = el("button", "×", { "aria-label": `Remove ${t} from ${c.name}` });
+      x.onclick = () => change([c.jid], [], [t]);
+      chip.append(x);
+      chips.append(chip);
+    }
+    const first = el("td");
+    first.append(pick);
+    tr.append(first, el("td", c.name), digest, chips);
+    return tr;
+  }));
+  if (!rows.length) {
+    const tr = el("tr");
+    tr.append(el("td", board.chats.length ? "No chats match." : "No chats are visible yet. Allow some in the admin UI.", { colspan: "4" }));
+    $("rows").append(tr);
+  }
+  $("all").checked = rows.length > 0 && rows.every((c) => selected.has(c.jid));
+  $("instructions").textContent =
+    `Digest instructions (edit in the admin UI, ${board.admin_url}): ${board.digest_instructions || "none"}`;
+  renderCount();
+}
+
+function renderCount() {
+  $("count").textContent = selected.size ? `${selected.size} selected` : "";
+}
+
+function take(result) {
+  if (result.isError || !result.structuredContent) {
+    $("error").textContent = result.content?.find((c) => c.type === "text")?.text ?? "Something went wrong.";
+    return false;
+  }
+  board = result.structuredContent;
+  $("error").textContent = "";
+  return true;
+}
+
+async function call(name, args) {
+  return app.callServerTool({ name, arguments: { account: board.account, ...args } });
+}
+
+// Run the writes in order, then reload so the table shows what was saved.
+async function apply(writes) {
+  if (busy) return;
+  busy = true;
+  let failed = null;
+  try {
+    for (const args of writes) {
+      const result = await call("update_tags", args);
+      if (result.isError) { failed = result; break; }
+    }
+    take(await call("manage_tags", {}));
+    if (failed) take(failed);
+  } catch (err) {
+    $("error").textContent = String(err?.message ?? err);
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+// update_tags takes at most 200 chats a call.
+const change = (jids, add, remove) => {
+  if (!jids.length) return;
+  const writes = [];
+  for (let i = 0; i < jids.length; i += 200) writes.push({ jids: jids.slice(i, i + 200), add, remove });
+  return apply(writes);
+};
+const tagged = (tag) => board.chats.filter((c) => has(c, tag)).map((c) => c.jid);
+
+$("search").oninput = render;
+$("all").onchange = () => {
+  for (const c of shown()) $("all").checked ? selected.add(c.jid) : selected.delete(c.jid);
+  render();
+};
+$("bulk-add").onclick = () => { const t = $("bulk").value.trim(); if (t) change([...selected], [t], []); };
+$("bulk-remove").onclick = () => { const t = $("bulk").value.trim(); if (t) change([...selected], [], [t]); };
+$("rename-go").onclick = () => {
+  const next = $("rename").value.trim();
+  if (!next || !activeTag) return;
+  const old = activeTag;
+  activeTag = next;
+  $("rename").value = "";
+  change(tagged(old), [next], [old]);
+};
+$("delete-go").onclick = () => {
+  // Sandboxed frames block confirm(), so deleting takes a second click.
+  if (!deleteArmed) { deleteArmed = true; render(); return; }
+  deleteArmed = false;
+  change(tagged(activeTag), [], [activeTag]);
+};
+
+app.ontoolresult = (result) => { take(result); render(); };
+await app.connect();
+</script>
+</body>
+</html>

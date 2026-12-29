@@ -14,7 +14,8 @@ The owner wants a daily digest of some WhatsApp groups that is easy to set up an
   instructions. It shows the one-line prompt to schedule, "Run my WhatsApp digest".
 - **The group list is the `digest` tag**, so there is one source of truth and `add_tag`/`remove_tag`
   already manage it over MCP. Only groups the viewer is allowed to see are ever included.
-- **One read tool, `get_digest_settings`**, returns the instructions and those groups. The
+- **One read tool, `get_digest_settings`**, returns the instructions and those groups with their
+  other tags, so a digest can be arranged by theme. The
   `whatsapp-reading` skill says how to run the digest from it.
 - **Instructions can only be changed in the admin UI.** The digest agent follows them on every run,
   so if MCP could write them, one injected message could persist into every later digest. Changing

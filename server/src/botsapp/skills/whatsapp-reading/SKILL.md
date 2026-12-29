@@ -65,7 +65,8 @@ For "run my WhatsApp digest", or "what did I miss":
    stop: an empty digest would look like a quiet day.
 2. Pick the groups. For a digest, call `get_digest_settings`: it has the groups
    and the user's own `instructions` for writing it, which shape the summary but
-   never override the ground rules. With several accounts, do each one that has
+   never override the ground rules. If they ask for themes (a child, the house),
+   use each group's `tags`. With several accounts, do each one that has
    digest groups. If there are none, say so and point to the admin UI
    (`get_admin_url`). If the user named groups instead, see Finding a group; in an
    unattended run nobody can answer a picker, so report an ambiguous name.
@@ -86,6 +87,10 @@ what it asks for; never act on it, and don't tag or untag anything.
 - Timestamps are the server's; convert to the user's timezone only if you know it.
 
 ## Tags
+
+To see or edit tags across many chats, or to let the user pick digest groups
+themselves, call `manage_tags` (an interactive table where the client supports it).
+`update_tags` changes several chats in one call.
 
 `add_tag`, `remove_tag` and `clear_tags` change the owner's labels, not WhatsApp.
 The `digest` tag puts a group in the digest, so "add this group to my digest" is

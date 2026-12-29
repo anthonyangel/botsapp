@@ -230,6 +230,7 @@ LOCAL_ONLY = {
     "add_tag",
     "remove_tag",
     "clear_tags",
+    "update_tags",
     "get_chat_metadata",
 }
 

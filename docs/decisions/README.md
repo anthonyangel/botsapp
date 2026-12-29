@@ -43,6 +43,7 @@ Lightweight architecture-decision records for `botsapp`. Read in order — each 
 - [0039 — Publish an Agent Skill over MCP](0039-skills-over-mcp.md) *(adds guidance alongside `_INSTRUCTIONS`; supersedes nothing)*
 - [0040 — MCP can read the WhatsApp connection state, but not change it](0040-mcp-reads-connection-state.md) *(amends 0004: status is readable over MCP; pairing and allowlisting stay in the admin UI)*
 - [0041 — Digest settings live in the admin UI; the digest runs in the agent](0041-digest-settings-in-admin-ui.md) *(adds to 0004/0007; supersedes nothing)*
+- [0042 — A tag manager as an MCP App](0042-tag-manager-mcp-app.md) *(adds a UI over MCP; 0041's rule on instructions stands)*
 
 This log exists because the project's first build (WuzAPI + a hand-rolled server, full write access, no auth) silently diverged from an earlier plan (WAHA, native read-only MCP) with nothing recorded about why. Add a new numbered entry here for the next architectural pivot instead of letting it happen unrecorded again — supersede old records explicitly (name which parts, as 0010/0011/0013 do above) rather than editing or deleting them.
 
