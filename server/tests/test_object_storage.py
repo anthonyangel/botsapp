@@ -1,7 +1,6 @@
 """
-Unit tests for object_storage.py's upload_and_presign() — the best-effort
-Tigris upload get_media() uses to hand back a presigned link instead of an
-embedded resource blob for documents/video.
+Unit tests for object_storage.py: the best-effort Tigris store behind
+get_media()'s download links for documents and video.
 
 boto3 is a synchronous SDK wrapped in asyncio.to_thread, not aiohttp, so
 this mocks the boto3 client directly rather than using aresponses (see
@@ -10,9 +9,9 @@ this project's default for HTTP mocking).
 """
 
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
-from botsapp.object_storage import upload_and_presign
+from botsapp.object_storage import open_object, upload
 
 ENV = {
     "BUCKET_NAME": "test-bucket",
@@ -29,43 +28,40 @@ def _clear_tigris_env(monkeypatch):
 
 async def test_returns_none_when_not_configured(monkeypatch):
     _clear_tigris_env(monkeypatch)
-    result = await upload_and_presign(b"fake-bytes", "file.pptx", "application/octet-stream")
+    result = await upload(b"fake-bytes", "file.pptx", "application/octet-stream", 900)
     assert result is None
     # No boto3 client should even be constructed — nothing to assert on
     # since nothing was mocked in, but a real network call here (there's
     # no mock target) would raise rather than silently succeed.
 
 
-async def test_uploads_and_returns_presigned_url(monkeypatch):
+async def test_uploads_and_returns_the_key(monkeypatch):
     _clear_tigris_env(monkeypatch)
     for key, value in ENV.items():
         monkeypatch.setenv(key, value)
 
     mock_client = MagicMock()
-    mock_client.generate_presigned_url.return_value = "https://fly.storage.tigris.dev/signed-url"
     with patch("boto3.client", return_value=mock_client) as mock_boto3_client:
-        result = await upload_and_presign(
-            b"fake-bytes", "Q4 Slides.pptx", "application/vnd.ms-powerpoint"
-        )
+        result = await upload(b"fake-bytes", "Q4 Slides.pptx", "application/vnd.ms-powerpoint", 900)
 
-    assert result == "https://fly.storage.tigris.dev/signed-url"
+    assert result is not None and result.endswith("/Q4 Slides.pptx")
     mock_boto3_client.assert_called_once_with(
         "s3",
         endpoint_url="https://fly.storage.tigris.dev",
         aws_access_key_id="test-key-id",
         aws_secret_access_key="test-secret",
         region_name="auto",
+        config=ANY,
     )
+    assert mock_boto3_client.call_args.kwargs["config"].s3 == {"addressing_style": "virtual"}
     put_kwargs = mock_client.put_object.call_args.kwargs
     assert put_kwargs["Bucket"] == "test-bucket"
     assert put_kwargs["Body"] == b"fake-bytes"
     assert put_kwargs["ContentType"] == "application/vnd.ms-powerpoint"
     assert put_kwargs["Key"].endswith("/Q4 Slides.pptx")
 
-    presign_kwargs = mock_client.generate_presigned_url.call_args
-    assert presign_kwargs.args[0] == "get_object"
-    assert presign_kwargs.kwargs["Params"]["Bucket"] == "test-bucket"
-    assert presign_kwargs.kwargs["ExpiresIn"] == 15 * 60
+    # No Tigris address is ever handed out.
+    mock_client.generate_presigned_url.assert_not_called()
 
     # Let the scheduled delete-after-TTL task get created (and immediately
     # cancel it) rather than actually sleeping 15 minutes in a test.
@@ -83,7 +79,7 @@ async def test_returns_none_and_does_not_raise_when_upload_fails(monkeypatch):
     mock_client = MagicMock()
     mock_client.put_object.side_effect = RuntimeError("network error")
     with patch("boto3.client", return_value=mock_client):
-        result = await upload_and_presign(b"fake-bytes", "file.pptx", "application/octet-stream")
+        result = await upload(b"fake-bytes", "file.pptx", "application/octet-stream", 900)
 
     assert result is None
 
@@ -95,8 +91,20 @@ async def test_uses_custom_region_when_set(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-east-1")
 
     mock_client = MagicMock()
-    mock_client.generate_presigned_url.return_value = "https://example.com/signed"
     with patch("boto3.client", return_value=mock_client) as mock_boto3_client:
-        await upload_and_presign(b"fake-bytes", "file.pptx", "application/octet-stream")
+        await upload(b"fake-bytes", "file.pptx", "application/octet-stream", 900)
 
     assert mock_boto3_client.call_args.kwargs["region_name"] == "us-east-1"
+
+
+async def test_opens_a_stored_object(monkeypatch):
+    _clear_tigris_env(monkeypatch)
+    assert await open_object("k") is None
+    for key, value in ENV.items():
+        monkeypatch.setenv(key, value)
+    mock_client = MagicMock()
+    with patch("boto3.client", return_value=mock_client):
+        assert await open_object("k") is mock_client.get_object.return_value
+        mock_client.get_object.side_effect = RuntimeError("gone")
+        assert await open_object("k") is None
+    mock_client.get_object.assert_called_with(Bucket="test-bucket", Key="k")
