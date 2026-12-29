@@ -16,7 +16,9 @@ from fastmcp.exceptions import ToolError
 from fastmcp.utilities.types import Audio, File, Image
 from mcp.types import ElicitRequestFormParams, InputRequiredResult, ResourceLink
 
+import botsapp.state as state
 from botsapp.bridge import GroupInfo, LabelInfo, SendResult
+from botsapp.db import DatabaseManager
 from botsapp.message_store import ChatNotAllowedError
 from botsapp.tools import (
     MAX_GROUP_CHOICES,
@@ -24,6 +26,7 @@ from botsapp.tools import (
     TRANSCRIPT_LABEL,
     GroupChoice,
     add_tag,
+    add_tag_alias,
     choose_group,
     clear_tags,
     create_group,
@@ -43,9 +46,11 @@ from botsapp.tools import (
     list_labels,
     list_messages,
     list_newsletters,
+    list_tag_aliases,
     manage_tags,
     mark_read,
     remove_tag,
+    remove_tag_alias,
     search_messages,
     send_contact,
     send_location,
@@ -1790,3 +1795,32 @@ async def test_update_tags_changes_nothing_if_any_chat_is_hidden(mock_db: AsyncM
     with pytest.raises(ToolError, match="allowlist"):
         await update_tags(jids=["a@g.us", "hidden@g.us"], add=["x"])
     mock_db.upsert_chat_metadata.assert_not_awaited()
+
+
+# ── tag aliases (0044) ───────────────────────────────────────────────────────
+
+
+def _alias_db(monkeypatch) -> AsyncMock:
+    """The alias tools are per person, so they use the database, not a chat scope."""
+    db = AsyncMock(spec=DatabaseManager)
+    monkeypatch.setattr(state, "db", db)
+    monkeypatch.setattr("botsapp.tools.caller_email", lambda: "me@example.com")
+    return db
+
+
+async def test_tag_alias_tools_act_for_the_caller(monkeypatch):
+    mock_db = _alias_db(monkeypatch)
+    mock_db.list_tag_aliases.return_value = [["BA", "Bnei Akiva"]]
+    assert _dump(await add_tag_alias("Bnei Akiva", "BA")) == {"groups": [["BA", "Bnei Akiva"]]}
+    mock_db.add_tag_alias.assert_awaited_once_with("me@example.com", "Bnei Akiva", "BA")
+    await remove_tag_alias("BA")
+    mock_db.remove_tag_alias.assert_awaited_once_with("me@example.com", "BA")
+    await list_tag_aliases()
+    mock_db.list_tag_aliases.assert_awaited_with("me@example.com")
+
+
+async def test_add_tag_alias_says_why_a_name_is_refused(monkeypatch):
+    mock_db = _alias_db(monkeypatch)
+    mock_db.add_tag_alias.side_effect = ValueError("no commas")
+    with pytest.raises(ToolError, match="no commas"):
+        await add_tag_alias("a", "b,c")

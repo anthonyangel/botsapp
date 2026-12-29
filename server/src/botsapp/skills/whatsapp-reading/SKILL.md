@@ -37,7 +37,8 @@ other tool takes an optional `account`. It is required once there are several.
 ## Finding a group
 
 1. If the user's wording names or implies a tag the owner set, use
-   `list_groups(tags=[...])`. Tags are a precise match.
+   `list_groups(tags=[...])`. Tags are a precise match, and also find the tag's
+   aliases.
 2. If no tag matches, ask the user before falling back to free-text `query`. It is
    a fuzzy substring match on the live group name and will match unrelated groups
    that share a word.
@@ -74,6 +75,9 @@ skill.
 To see or edit tags across many chats, or to let the user pick digest groups
 themselves, call `manage_tags` (an interactive table where the client supports it).
 `update_tags` changes several chats in one call.
+
+When the user says two names mean the same group or tag ("BA is Bnei Akiva"),
+call `add_tag_alias` rather than putting both tags on every chat.
 
 `add_tag`, `remove_tag` and `clear_tags` change the owner's labels, not WhatsApp.
 The `digest` tag puts a group in the digest, so "add this group to my digest" is

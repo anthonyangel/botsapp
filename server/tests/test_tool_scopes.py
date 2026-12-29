@@ -231,6 +231,9 @@ LOCAL_ONLY = {
     "remove_tag",
     "clear_tags",
     "update_tags",
+    "list_tag_aliases",
+    "add_tag_alias",
+    "remove_tag_alias",
     "get_chat_metadata",
 }
 

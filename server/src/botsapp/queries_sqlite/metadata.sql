@@ -50,6 +50,43 @@ CREATE TABLE IF NOT EXISTS chat_access (
     PRIMARY KEY (account_id, viewer_email, jid)
 );
 
+-- name: create_tag_aliases_table#
+-- Names one person treats as the same tag (docs/decisions/0044). Rows sharing
+-- a group_id are aliases of each other; name_key is the casefolded name.
+CREATE TABLE IF NOT EXISTS tag_aliases (
+    viewer_email TEXT NOT NULL REFERENCES users (email),
+    name_key     TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    group_id     TEXT NOT NULL,
+    PRIMARY KEY (viewer_email, name_key)
+);
+
+-- name: list_tag_alias_rows
+SELECT name_key, name, group_id FROM tag_aliases
+WHERE viewer_email = :viewer_email ORDER BY name_key;
+
+-- name: add_tag_alias_name!
+INSERT INTO tag_aliases (viewer_email, name_key, name, group_id)
+VALUES (:viewer_email, :name_key, :name, :group_id)
+ON CONFLICT (viewer_email, name_key) DO NOTHING;
+
+-- name: merge_tag_alias_groups!
+UPDATE tag_aliases SET group_id = :into_id
+WHERE viewer_email = :viewer_email AND group_id = :from_id;
+
+-- name: delete_tag_alias_name!
+DELETE FROM tag_aliases WHERE viewer_email = :viewer_email AND name_key = :name_key;
+
+-- name: delete_lone_tag_aliases!
+-- A name with nothing left to be an alias of.
+DELETE FROM tag_aliases WHERE viewer_email = :viewer_email AND group_id IN (
+    SELECT group_id FROM tag_aliases WHERE viewer_email = :viewer_email
+    GROUP BY group_id HAVING COUNT(*) = 1
+);
+
+-- name: delete_user_tag_aliases!
+DELETE FROM tag_aliases WHERE viewer_email = :email;
+
 -- name: add_user!
 INSERT INTO users (email, display_name, is_admin)
 VALUES (:email, :display_name, :is_admin)
