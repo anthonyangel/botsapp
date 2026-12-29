@@ -1632,10 +1632,11 @@ async def get_media(
     embedding them as a generic resource blob doesn't work everywhere —
     confirmed live, some MCP clients reject an embedded resource outright
     when they don't recognize its mimetype (e.g. a PowerPoint attachment).
-    So for those, this returns a download link on this server's own host, valid
-    for 15 minutes (a text description plus a resource_link block; see
-    media_links.py) instead of the raw blob, which every MCP client can handle.
-    Falls back to the embedded-blob File when no link can be made, and refuses
+    So for those, this stores the file in Tigris object storage (a third-party
+    host; see object_storage.py) and returns a download link on this server's own
+    host, valid for 15 minutes (a text description plus a resource_link block; see
+    media_links.py), which every MCP client can handle. Falls back to the
+    embedded-blob File when no link can be made, and refuses
     media larger than MAX_INLINE_MEDIA_BYTES in that case rather than embedding
     an unbounded payload.
 
