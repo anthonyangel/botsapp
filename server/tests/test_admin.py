@@ -650,6 +650,7 @@ def test_digest_page_lists_allowed_groups_and_escapes_names(client):
     assert "School &lt;b&gt;" in r.text
     assert "Not shared" not in r.text
     assert "<textarea" not in r.text
+    assert "Set up my WhatsApp digest" in r.text
     assert "Run my WhatsApp digest" in r.text
 
 

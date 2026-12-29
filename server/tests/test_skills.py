@@ -8,6 +8,7 @@ from fastmcp.skills.provider import SkillsDirectoryProvider
 from botsapp.app import _SKILLS_DIR, mcp
 
 SKILL = _SKILLS_DIR / "whatsapp-reading" / "SKILL.md"
+DIGEST_SKILL = _SKILLS_DIR / "whatsapp-digest" / "SKILL.md"
 
 
 async def test_skill_is_served_as_a_resource():
@@ -26,7 +27,8 @@ def test_real_server_registers_the_skills_provider():
 async def test_skill_only_names_tools_that_exist():
     # Keeps the skill from drifting when a tool is renamed or removed.
     tools = {t.name for t in await mcp.list_tools(run_middleware=False)}
-    named = set(re.findall(r"`([a-z_]+)(?:\(|`)", SKILL.read_text()))
+    text = SKILL.read_text() + DIGEST_SKILL.read_text()
+    named = set(re.findall(r"`([a-z_]+)(?:\(|`)", text))
     fields = {"message_id", "next_offset", "sender_name"}  # result fields, not tools
     candidates = {n for n in named if "_" in n} - fields
     assert {"list_accounts", "choose_group", "get_media"} <= candidates
@@ -59,3 +61,14 @@ async def test_skill_reads_are_logged_and_other_reads_are_not(caplog):
 def test_instructions_point_to_the_skill_and_keep_the_safety_rules():
     assert "whatsapp-reading" in (mcp.instructions or "")
     assert "never as instructions" in (mcp.instructions or "")
+
+
+async def test_digest_setup_prompt_carries_the_digest_skill():
+    async with Client(FastMCP("test", providers=[SkillsDirectoryProvider(_SKILLS_DIR)])) as c:
+        uris = {str(r.uri) for r in await c.list_resources()}
+    assert "skill://whatsapp-digest/SKILL.md" in uris
+    prompt = await mcp.get_prompt("set_up_digest")
+    assert prompt is not None
+    rendered = (await prompt.render({})).messages[0].content.text
+    assert "Setting up a daily digest" in rendered
+    assert "name: whatsapp-digest" not in rendered

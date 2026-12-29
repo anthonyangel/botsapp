@@ -1539,6 +1539,19 @@ async def update_tags(
         raise _fail("update_tags", exc) from exc
 
 
+# ── Prompts (docs/decisions/0043) ────────────────────────────────────────
+
+_DIGEST_SKILL = Path(__file__).parent / "skills" / "whatsapp-digest" / "SKILL.md"
+
+
+@mcp.prompt(name="set_up_digest", title="Set up my WhatsApp digest")
+def set_up_digest() -> str:
+    """Set up a daily digest of your WhatsApp groups."""
+    # The skill's own text, so clients without skills get the same steps.
+    guide = _DIGEST_SKILL.read_text(encoding="utf-8").split("---", 2)[2].strip()
+    return f"Set up my daily WhatsApp digest, following this guide.\n\n{guide}"
+
+
 # ── Media ────────────────────────────────────────────────────────────────
 
 

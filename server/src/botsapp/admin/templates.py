@@ -1335,8 +1335,9 @@ def browse_page(
     return _page("Chats & Groups", body, bridge_name)
 
 
-# The start of what the user schedules in Claude; their preferences follow it.
-DIGEST_PROMPT = "Run my WhatsApp digest"
+# What to ask Claude once, and an example of the task it then schedules.
+DIGEST_SETUP_PROMPT = "Set up my WhatsApp digest"
+DIGEST_TASK_EXAMPLE = "Run my WhatsApp digest. Group by tags. Put anything needing a reply first."
 
 
 def digest_page(
@@ -1373,14 +1374,14 @@ def digest_page(
     <wa-card class="account-card">
       <div class="wa-stack wa-gap-s">
         <strong>Schedule it in Claude</strong>
-        <p>Create a daily scheduled task with the botsapp connector, starting with
-        this prompt. Put how you want it written after it, in the task itself, for
-        example: <em>Group by child and house; anything needing a reply first.</em>
-        Group changes made here apply to the next run.</p>
+        <p>With the botsapp connector on, ask Claude this. It asks when and how you want
+        the digest, then creates the daily task.</p>
         <div class="wa-cluster wa-gap-xs">
-          <code class="mcp-url">{DIGEST_PROMPT}</code>
-          <wa-copy-button value="{DIGEST_PROMPT}" copy-label="Copy prompt"></wa-copy-button>
+          <code class="mcp-url">{DIGEST_SETUP_PROMPT}</code>
+          <wa-copy-button value="{DIGEST_SETUP_PROMPT}" copy-label="Copy prompt"></wa-copy-button>
         </div>
+        <p class="note">Or create the task yourself, with a prompt such as
+        "{DIGEST_TASK_EXAMPLE}" Group changes made here apply to the next run.</p>
       </div>
     </wa-card>"""
     notice = "Digest settings saved." if saved else ""
