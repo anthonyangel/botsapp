@@ -40,6 +40,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import aiohttp
 
 from botsapp.bridge import (
+    ConnectionState,
     ContactInfo,
     GroupInfo,
     LabelInfo,
@@ -57,6 +58,17 @@ _WAHA_SUFFIX = "@c.us"
 # Module-level so tests can shrink the wait.
 _PAIRING_POLL_SECONDS = 1.0
 _PAIRING_POLL_TRIES = 20
+
+# get_connection_state() runs on error paths, so it must not hang on a dead bridge
+# (aiohttp's own default timeout is five minutes).
+_STATE_TIMEOUT_SECONDS = 10.0
+_CONNECTION_STATES: dict[str, ConnectionState] = {
+    "WORKING": "connected",
+    "STARTING": "starting",
+    "SCAN_QR_CODE": "needs_pairing",
+    "STOPPED": "disconnected",
+    "FAILED": "failed",
+}
 _CANONICAL_SUFFIX = "@s.whatsapp.net"
 
 # A WAHA message id is whatsapp-web.js's own serialized message-key string:
@@ -318,6 +330,21 @@ class WAHAClient:
             except Exception as exc:
                 logger.debug("Could not fetch QR for %s: %s", self._session_name, exc)
         return status
+
+    async def get_connection_state(self) -> ConnectionState:
+        try:
+            data = await asyncio.wait_for(
+                self._get(f"/api/sessions/{self._session_name}"), _STATE_TIMEOUT_SECONDS
+            )
+        except RuntimeError as exc:
+            if "→ 404" in str(exc):
+                return "disconnected"  # the session was never created
+            logger.warning("session state for %s unavailable: %s", self._session_name, exc)
+            return "unreachable" if "→ 5" in str(exc) else "unknown"
+        except Exception as exc:
+            logger.warning("session state for %s unavailable: %s", self._session_name, exc)
+            return "unreachable"
+        return _CONNECTION_STATES.get(data.get("status", ""), "unknown")
 
     def _new_session_payload(self, *, start: bool) -> dict[str, Any]:
         return {
@@ -881,6 +908,11 @@ class WAHAClient:
             ),
             return_exceptions=True,
         )
+        # One unreadable chat is skipped, but if every fetch failed this is not
+        # "no matches": raise so the caller hears that the search didn't happen.
+        failures = [r for r in results if isinstance(r, BaseException)]
+        if failures and len(failures) == len(results):
+            raise failures[0]
         for chat_jid, messages in zip(jids, results, strict=True):
             if isinstance(messages, BaseException):
                 continue

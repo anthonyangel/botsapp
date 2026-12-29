@@ -22,6 +22,13 @@ and read tags; it cannot send, edit or delete anything on WhatsApp.
   contain errors, and no transcript doesn't mean the audio is silent. Say when a
   quote comes from one.
 
+## If WhatsApp is down
+
+This server can be connected while WhatsApp itself is not. When a read fails, or
+results look stale or oddly empty, call `get_connection_status`. You can't pair or
+reconnect from here: pass the user its `detail`, which says who can fix it and
+where.
+
 ## Pick the account first
 
 Call `list_accounts` when the user may have more than one WhatsApp account. Every

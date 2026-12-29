@@ -71,7 +71,7 @@ class AllowedJids(Protocol):
 class AllowlistedMessageStore:
     """Wraps any ``MessageStore`` so only allowlisted chats are ever visible.
 
-    Chats are allowed exclusively via the network-private admin UI
+    Chats are allowed exclusively via the admin UI
     (``DatabaseManager.set_chat_allowed``); nothing reachable through the
     MCP server can grant itself visibility. Wrapping the *interface* rather
     than baking allowlist checks into the concrete store keeps the

@@ -32,6 +32,7 @@ from botsapp.tools import (
     edit_message,
     get_admin_url,
     get_chat_metadata,
+    get_connection_status,
     get_group_info,
     get_media,
     leave_group,
@@ -1668,3 +1669,55 @@ async def test_get_admin_url(
     monkeypatch.setattr("botsapp.admin.prefix.PREFIX", prefix)
 
     assert await get_admin_url() == expected
+
+
+# ── Connection state (docs/decisions/0040) ───────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("connection", "mentions_admin_ui"),
+    [
+        ("connected", False),
+        ("starting", False),
+        ("needs_pairing", True),
+        ("disconnected", True),
+        ("failed", True),
+        ("unreachable", False),
+        ("unknown", False),
+    ],
+)
+async def test_get_connection_status(mock_bridge: AsyncMock, connection, mentions_admin_ui):
+    mock_bridge.get_connection_state.return_value = connection
+    result = await get_connection_status()
+    assert result.state == connection
+    assert ("admin UI" in (result.detail or "")) is mentions_admin_ui
+    mock_bridge.connect.assert_not_awaited()
+
+
+async def test_failed_read_names_the_connection_problem(
+    mock_bridge: AsyncMock, mock_message_store: AsyncMock
+):
+    mock_message_store.get_chats.side_effect = RuntimeError("secret internals")
+    mock_bridge.get_connection_state.return_value = "needs_pairing"
+    with pytest.raises(ToolError, match="needs pairing") as exc_info:
+        await list_chats()
+    assert "secret internals" not in str(exc_info.value)
+
+
+async def test_failed_read_while_connected_stays_generic(
+    mock_bridge: AsyncMock, mock_message_store: AsyncMock
+):
+    mock_message_store.get_chats.side_effect = RuntimeError("boom")
+    mock_bridge.get_connection_state.return_value = "connected"
+    with pytest.raises(ToolError, match="internal error"):
+        await list_chats()
+
+
+async def test_missing_media_while_disconnected_names_the_connection(
+    mock_bridge: AsyncMock, mock_message_store: AsyncMock
+):
+    mock_message_store.get_message_chat_jid.return_value = "1@s.whatsapp.net"
+    mock_message_store.get_media.return_value = None
+    mock_bridge.get_connection_state.return_value = "disconnected"
+    with pytest.raises(ToolError, match="stopped"):
+        await get_media("m1")

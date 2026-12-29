@@ -51,6 +51,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import botsapp.state as state
 from botsapp.admin.prefix import p as admin_path
 from botsapp.app import OUTBOUND_TAG, mcp
+from botsapp.bridge import ConnectionState
 from botsapp.message_store import ChatNotAllowedError
 from botsapp.object_storage import upload_and_presign
 from botsapp.scope import Scope, caller_email, resolve_scope
@@ -232,6 +233,51 @@ def _fail(tool: str, exc: Exception) -> ToolError:
     return ToolError(f"{tool} failed due to an internal error (see server logs)")
 
 
+# What to tell the caller for each state that stops reads. "connected" and
+# "unknown" are absent: neither explains a failure.
+_STATE_DETAIL: dict[ConnectionState, str] = {
+    "starting": "WhatsApp is still connecting. Try again in a minute.",
+    "needs_pairing": "WhatsApp is not linked to a phone and needs pairing.",
+    "disconnected": "The WhatsApp session is stopped and needs reconnecting.",
+    "failed": "The WhatsApp session has failed and needs reconnecting or re-pairing.",
+    "unreachable": "The WhatsApp bridge can't be reached. Try again later.",
+}
+# States only a person in the admin UI can fix.
+_NEEDS_ADMIN_UI: frozenset[ConnectionState] = frozenset({"needs_pairing", "disconnected", "failed"})
+
+
+def _admin_url() -> str:
+    base = os.environ.get("ADMIN_BASE_URL", "").strip() or "http://localhost:8100"
+    return base.rstrip("/") + admin_path("")
+
+
+def _describe(connection: ConnectionState) -> str | None:
+    detail = _STATE_DETAIL.get(connection)
+    if connection in _NEEDS_ADMIN_UI:
+        return f"{detail} The account's owner can do that in the admin UI: {_admin_url()}"
+    return detail
+
+
+async def _connection_problem(account: str | None) -> str | None:
+    """Why WhatsApp can't be read right now, or None if the connection isn't the reason."""
+    try:
+        scope = await resolve_scope(account)
+        return _describe(await scope.bridge.get_connection_state())
+    except Exception as exc:
+        logger.warning("could not check the WhatsApp connection: %s", exc)
+        return None
+
+
+async def _fail_whatsapp(tool: str, exc: Exception, account: str | None) -> ToolError:
+    """``_fail`` for tools that read from WhatsApp: name a connection problem if there is one."""
+    if not isinstance(exc, ChatNotAllowedError | ToolError):
+        problem = await _connection_problem(account)
+        if problem is not None:
+            logger.warning("%s failed: %s", tool, exc)
+            return ToolError(problem)
+    return _fail(tool, exc)
+
+
 async def _require_allowed(scope: Scope, jid: str) -> None:
     """Raise ChatNotAllowedError unless ``jid`` is on the caller's allowlist.
 
@@ -288,8 +334,38 @@ async def get_admin_url() -> str:
     point someone there when a chat they expect is not visible. Opening it
     requires signing in.
     """
-    base = os.environ.get("ADMIN_BASE_URL", "").strip() or "http://localhost:8100"
-    return base.rstrip("/") + admin_path("")
+    return _admin_url()
+
+
+class ConnectionStatus(BaseModel):
+    account: str
+    state: ConnectionState
+    detail: str | None = Field(None, description="What is wrong, and who can fix it")
+
+
+@mcp.tool(title="Get connection status", tags={"read", "session"}, annotations=_READ_WHATSAPP)
+async def get_connection_status(account: str | None = None) -> ConnectionStatus:
+    """Check whether an account's WhatsApp connection is up.
+
+    Use it when results look stale or unexpectedly empty, or when asked whether
+    WhatsApp is connected. It only reads: pairing and reconnecting happen in the
+    admin UI, never through this server.
+
+    Args:
+        account: WhatsApp account id (see list_accounts); optional when you have only one.
+
+    Returns:
+        ``account``, ``state`` (connected, starting, needs_pairing, disconnected,
+        failed, unreachable or unknown) and ``detail``, set when something is wrong.
+    """
+    try:
+        scope = await resolve_scope(account)
+        connection = await scope.bridge.get_connection_state()
+        return ConnectionStatus(
+            account=scope.account_id, state=connection, detail=_describe(connection)
+        )
+    except Exception as exc:
+        raise _fail("get_connection_status", exc) from exc
 
 
 # ── Read tools (query chat/message history) ──────────────────────────────────
@@ -361,7 +437,7 @@ async def list_chats(
             rows = await scope.store.get_chats(limit=limit + 1, offset=offset)
         return ChatPage.model_validate(_page(rows, limit, offset))
     except Exception as exc:
-        raise _fail("list_chats", exc) from exc
+        raise await _fail_whatsapp("list_chats", exc, account) from exc
 
 
 async def _label_chat_jids(scope: Scope, label_id: str) -> list[str]:
@@ -408,7 +484,7 @@ async def list_labels(account: str | None = None) -> list[Label]:
             if jids
         ]
     except Exception as exc:
-        raise _fail("list_labels", exc) from exc
+        raise await _fail_whatsapp("list_labels", exc, account) from exc
 
 
 @mcp.tool(
@@ -446,7 +522,7 @@ async def list_messages(
         rows = await scope.store.list_messages(jid=jid, limit=limit + 1, offset=offset)
         return MessagePage.model_validate(_page(rows, limit, offset))
     except Exception as exc:
-        raise _fail("list_messages", exc) from exc
+        raise await _fail_whatsapp("list_messages", exc, account) from exc
 
 
 @mcp.tool(
@@ -494,7 +570,7 @@ async def search_messages(
         )
         return MessagePage.model_validate(_page(rows, limit, offset))
     except Exception as exc:
-        raise _fail("search_messages", exc) from exc
+        raise await _fail_whatsapp("search_messages", exc, account) from exc
 
 
 # ── Write tools (call the active bridge) ──────────────────────────────────────
@@ -648,7 +724,7 @@ async def list_groups(
         )
         return GroupPage.model_validate(_page(found[offset : offset + limit + 1], limit, offset))
     except Exception as exc:
-        raise _fail("list_groups", exc) from exc
+        raise await _fail_whatsapp("list_groups", exc, account) from exc
 
 
 # Most options a single picker will show. Past this the user is better served by
@@ -793,7 +869,7 @@ async def choose_group(
             },
         )
     except Exception as exc:
-        raise _fail("choose_group", exc) from exc
+        raise await _fail_whatsapp("choose_group", exc, account) from exc
 
 
 @mcp.tool(title="List communities", tags={"read", "group"}, annotations=_READ_WHATSAPP)
@@ -856,7 +932,7 @@ async def list_communities(
             _page(results[offset : offset + limit + 1], limit, offset)
         )
     except Exception as exc:
-        raise _fail("list_communities", exc) from exc
+        raise await _fail_whatsapp("list_communities", exc, account) from exc
 
 
 @mcp.tool(title="Get group info", tags={"read", "group"}, annotations=_READ_WHATSAPP)
@@ -883,7 +959,7 @@ async def get_group_info(jid: str, account: str | None = None) -> GroupDetail:
         await _require_allowed(scope, jid)
         return GroupDetail.model_validate(asdict(await scope.bridge.get_group_info(jid)))
     except Exception as exc:
-        raise _fail("get_group_info", exc) from exc
+        raise await _fail_whatsapp("get_group_info", exc, account) from exc
 
 
 @mcp.tool(tags={"send", "group", "dangerous", OUTBOUND_TAG})
@@ -1364,12 +1440,21 @@ async def get_media(
         generic one guessed from its mimetype.
     """
     scope = await resolve_scope(account)
-    chat_jid = await scope.store.get_message_chat_jid(message_id=message_id)
+    try:
+        chat_jid = await scope.store.get_message_chat_jid(message_id=message_id)
+    except Exception as exc:
+        raise await _fail_whatsapp("get_media", exc, account) from exc
     if chat_jid is None or chat_jid not in await scope.db.list_allowed_jids():
         raise ChatNotAllowedError(f"message '{message_id}' is not in an allowed chat")
 
-    media = await scope.store.get_media(message_id=message_id, chat_jid=chat_jid)
+    try:
+        media = await scope.store.get_media(message_id=message_id, chat_jid=chat_jid)
+    except Exception as exc:
+        raise await _fail_whatsapp("get_media", exc, account) from exc
     if media is None:
+        # The bridge also answers None when it couldn't be asked at all.
+        if problem := await _connection_problem(account):
+            raise ToolError(problem)
         raise FileNotFoundError(
             f"No media found for message '{message_id}'. "
             "Either this message has no attached media, or WAHA no longer "
@@ -1413,13 +1498,11 @@ async def get_media(
 
 # ── Session management ────────────────────────────────────────────────────
 #
-# Connecting/pairing/status-polling is deliberately NOT exposed as MCP
-# tools (it was: whatsapp_session, whatsapp_session_poll, plus an MCP App
-# resource for the QR view) — the admin UI (network-private, no auth of
-# its own) is the only place session/pairing is meant to happen, so this
-# doesn't need to be MCP-reachable too. Disconnect
-# stays: it's a plain permanently-blocked OUTBOUND_TAG tool like every
-# other write tool, not part of that surface.
+# Connecting and pairing are deliberately NOT exposed as MCP tools: QR and pairing
+# codes link accounts, so they are shown only to a signed-in person in the admin UI.
+# Reading the connection state is exposed, as get_connection_status above
+# (docs/decisions/0040). Disconnect stays: it's a plain permanently-blocked
+# OUTBOUND_TAG tool like every other write tool.
 
 
 @mcp.tool(tags={"session", "dangerous", OUTBOUND_TAG})
