@@ -66,7 +66,8 @@ Fly binds loopback-only instead of the public interface.
   drift between the two processes. One `WAHAClient` instance satisfies both the
   `Bridge` and `MessageStore` protocols.
 - `db.py` — `DatabaseManager`, SQLite (`aiosqlite`) for users, accounts, grants and
-  per-(account, viewer) `chat_access` (tags + `is_allowed`) — not chat/message history, that's
+  per-(account, viewer) `chat_access` (tags + `is_allowed`)
+  and `digest_settings` (instructions; digest groups are the `digest` tag, [0041](../docs/decisions/0041-digest-settings-in-admin-ui.md)) — not chat/message history, that's
   `MessageStore`'s job. Shared file, WAL mode, read by both processes
   ([0007](../docs/decisions/0007-sqlite-for-metadata-store.md)).
 - `session.py` — WhatsApp session/QR pairing logic for the admin UI's per-account pairing

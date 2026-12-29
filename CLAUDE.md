@@ -15,7 +15,7 @@ change, deploy topology, storage choice), **add a new numbered decision
 record** rather than just changing code — supersede old records explicitly
 (state which parts) rather than deleting them; the log is meant to stay an
 honest history, not just the current state. `docs/decisions/README.md` has
-been kept in date order, current through 0040.
+been kept in date order, current through 0041.
 
 There is no `docs/plans/` anymore — implementation plans are deleted once
 landed, on purpose (see the convention note in [docs/decisions/README.md](docs/decisions/README.md)):
@@ -34,7 +34,7 @@ Three logical services, two Fly apps once deployed ([0013](docs/decisions/0013-s
 |---|---|---|
 | `waha` | WhatsApp bridge, NOWEB engine (`devlikeapro/waha:noweb-<version>` on Fly, `noweb-arm-<version>` locally — version-pinned, never `dev`; see [0023](docs/decisions/0023-waha-noweb-version-pinned-images.md)) | private only, always |
 | `mcp-server` | The MCP endpoint (`botsapp.main:app`, internal port 8001 on Fly) | public, via the Caddy proxy below, gated by WorkOS AuthKit login |
-| `admin-ui` | QR login + chat allowlist/tags (`botsapp.admin_main:app`, port 8100) — same image as `mcp-server`, different `command:` | public too, under `/admin` ([0028](docs/decisions/0028-caddy-fronted-admin-ui-public-prefix.md)), behind its own AuthKit login ([0026](docs/decisions/0026-admin-login-authkit-single-org-authn-authz-split.md), `admin/auth.py`); also reachable directly over Fly's private 6PN (`fly proxy`). Needs login settings (`LOCAL_DEV_DISABLE_AUTH` is the local-dev opt-out) |
+| `admin-ui` | QR login, chat allowlist/tags + digest settings (`botsapp.admin_main:app`, port 8100) — same image as `mcp-server`, different `command:` | public too, under `/admin` ([0028](docs/decisions/0028-caddy-fronted-admin-ui-public-prefix.md)), behind its own AuthKit login ([0026](docs/decisions/0026-admin-login-authkit-single-org-authn-authz-split.md), `admin/auth.py`); also reachable directly over Fly's private 6PN (`fly proxy`). Needs login settings (`LOCAL_DEV_DISABLE_AUTH` is the local-dev opt-out) |
 | *(Fly only)* `caddy` | Reverse proxy ([0028](docs/decisions/0028-caddy-fronted-admin-ui-public-prefix.md), `server/Caddyfile`): the only thing Fly's `[http_service]` (port 8000) reaches — routes `/admin/*` to admin-ui, everything else to mcp-server | public |
 
 - `mcp-server` and `admin-ui` share one SQLite file (`chat_metadata.db` — the filename is historical, WAL

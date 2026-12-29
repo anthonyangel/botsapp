@@ -40,7 +40,7 @@ import botsapp.state as state
 from botsapp.admin import accounts, auth, templates, users
 from botsapp.admin.prefix import p
 from botsapp.bridge_factory import bridge_provider_name, build_registry
-from botsapp.db import DatabaseManager
+from botsapp.db import DIGEST_TAG, DatabaseManager
 from botsapp.key_manager import KeyManager, make_probe
 from botsapp.scope import ScopedChatDb
 from botsapp.secretbox import SecretBox
@@ -547,6 +547,64 @@ async def create_label(request: Request) -> Response:
     return RedirectResponse(url=p("/chats"), status_code=303)
 
 
+MAX_DIGEST_INSTRUCTIONS = 4000
+
+
+async def digest_index(request: Request) -> Response:
+    """The signed-in user's digest for the selected account: which of the groups
+    they can see are in it, and how to write it (docs/decisions/0041). Works
+    while WhatsApp is down, apart from the group list."""
+    chat_db = _chat_db(request)
+    allowed = await chat_db.list_allowed_jids()
+    error = ""
+    try:
+        groups = await (await _bridge(request)).list_groups()
+    except Exception as exc:
+        logger.warning("list_groups failed while building the digest page: %s", exc)
+        groups = []
+        error = "Couldn't load your groups from WhatsApp. Check the Session page."
+    rows: list[dict[str, Any]] = []
+    for g in sorted(groups, key=lambda g: (g.name or g.jid).casefold()):
+        if g.jid not in allowed or g.is_community:
+            continue
+        meta = await chat_db.get_chat_metadata(jid=g.jid) or {}
+        included = DIGEST_TAG in {t.casefold() for t in meta.get("tags") or []}
+        rows.append({"jid": g.jid, "name": g.name or g.jid, "included": included})
+    return HTMLResponse(
+        templates.digest_page(
+            rows,
+            await chat_db.get_digest_instructions(),
+            max_length=MAX_DIGEST_INSTRUCTIONS,
+            saved="saved" in request.query_params,
+            error=error,
+        )
+    )
+
+
+async def save_digest(request: Request) -> Response:
+    chat_db = _chat_db(request)
+    form = await request.form()
+    instructions = _form_str(form, "instructions").replace("\r\n", "\n").strip()
+    if len(instructions) > MAX_DIGEST_INSTRUCTIONS:
+        return PlainTextResponse(
+            f"Keep the instructions under {MAX_DIGEST_INSTRUCTIONS} characters", 400
+        )
+    # Only groups the form actually listed are changed, so a group WhatsApp
+    # didn't return this time keeps its place in the digest.
+    shown = {v for v in form.getlist("shown") if isinstance(v, str)}
+    chosen = {v for v in form.getlist("group") if isinstance(v, str)}
+    for jid in sorted(shown & await chat_db.list_allowed_jids()):
+        meta = await chat_db.get_chat_metadata(jid=jid) or {}
+        tags = list(meta.get("tags") or [])
+        others = [t for t in tags if t.casefold() != DIGEST_TAG]
+        if (jid in chosen) != (len(others) != len(tags)):
+            await chat_db.upsert_chat_metadata(
+                jid=jid, tags=[*others, DIGEST_TAG] if jid in chosen else others
+            )
+    await chat_db.set_digest_instructions(instructions)
+    return RedirectResponse(url=f"{p('/digest')}?saved=1", status_code=303)
+
+
 app = Starlette(
     routes=[
         Route(p("/"), accounts.session_index),
@@ -556,6 +614,8 @@ app = Starlette(
         Route(p("/chats/{jid}/metadata"), save_metadata, methods=["POST"]),
         Route(p("/chats/{jid}/labels"), save_labels, methods=["POST"]),
         Route(p("/labels/create"), create_label, methods=["POST"]),
+        Route(p("/digest"), digest_index),
+        Route(p("/digest"), save_digest, methods=["POST"]),
         Route(p("/users"), users.users_index),
         Route(p("/users/invite"), users.invite_user, methods=["POST"]),
         Route(p("/users/{email}/role"), users.change_role, methods=["POST"]),

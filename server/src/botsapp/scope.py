@@ -68,6 +68,12 @@ class ScopedChatDb:
     async def get_chat_metadata(self, jid: str) -> dict[str, Any] | None:
         return await self._db.get_chat_access(self.account_id, self.viewer, jid)
 
+    async def get_digest_instructions(self) -> str:
+        return await self._db.get_digest_instructions(self.account_id, self.viewer)
+
+    async def set_digest_instructions(self, instructions: str) -> None:
+        await self._db.set_digest_instructions(self.account_id, self.viewer, instructions)
+
     async def upsert_chat_metadata(self, jid: str, tags: list[str]) -> None:
         await self._db.upsert_chat_access_tags(self.account_id, self.viewer, jid, tags)
 

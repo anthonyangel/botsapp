@@ -1378,3 +1378,11 @@ async def test_list_messages_since_drops_older_messages_before_paging(client, ar
     client._lid_to_phone = AsyncMock(return_value={})
     rows = await client.list_messages("1@s.whatsapp.net", since=200)
     assert [r["message_id"] for r in rows] == ["m300", "m200"]
+
+
+async def test_list_messages_asks_waha_to_filter_by_time(client):
+    client._get = AsyncMock(return_value=[])
+    await client.list_messages("1@s.whatsapp.net", since=200.5)
+    assert client._get.await_args.kwargs["params"]["filter.timestamp.gte"] == "201"
+    await client.list_messages("1@s.whatsapp.net")
+    assert "filter.timestamp.gte" not in client._get.await_args.kwargs["params"]

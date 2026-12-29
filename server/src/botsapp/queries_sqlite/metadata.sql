@@ -50,6 +50,34 @@ CREATE TABLE IF NOT EXISTS chat_access (
     PRIMARY KEY (account_id, viewer_email, jid)
 );
 
+-- name: create_digest_settings_table#
+-- Per-(account, viewer) digest instructions (docs/decisions/0041). Which groups
+-- are in the digest is the "digest" tag in chat_access, not a column here.
+CREATE TABLE IF NOT EXISTS digest_settings (
+    account_id   TEXT NOT NULL REFERENCES accounts (id),
+    viewer_email TEXT NOT NULL REFERENCES users (email),
+    instructions TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (account_id, viewer_email)
+);
+
+-- name: get_digest_instructions^
+SELECT instructions FROM digest_settings
+WHERE account_id = :account_id AND viewer_email = :viewer_email;
+
+-- name: set_digest_instructions!
+INSERT INTO digest_settings (account_id, viewer_email, instructions)
+VALUES (:account_id, :viewer_email, :instructions)
+ON CONFLICT (account_id, viewer_email) DO UPDATE SET instructions = :instructions;
+
+-- name: delete_user_digest_settings!
+DELETE FROM digest_settings WHERE viewer_email = :email;
+
+-- name: remove_viewer_digest_settings!
+DELETE FROM digest_settings WHERE account_id = :account_id AND viewer_email = :user_email;
+
+-- name: delete_account_digest_settings!
+DELETE FROM digest_settings WHERE account_id = :account_id;
+
 -- name: add_user!
 INSERT INTO users (email, display_name, is_admin)
 VALUES (:email, :display_name, :is_admin)

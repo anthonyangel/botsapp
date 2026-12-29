@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import math
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -854,13 +855,17 @@ class WAHAClient:
         # window. The multiplier is a bounded guess, not exact — same
         # trade-off search_messages below makes at a larger fixed scale.
         fetch_n = min((offset + limit) * 3 + 20, 1000)
+        params = {"limit": str(fetch_n), "offset": "0", **_NO_MEDIA}
+        if since is not None:
+            # WAHA filters before its own limit (Unix seconds, inclusive;
+            # checked in the noweb-2026.11.1 image), so old history isn't sent.
+            params["filter.timestamp.gte"] = str(math.ceil(since))
         messages = await self._get(
-            f"/api/{self._session_name}/chats/{_to_waha_jid(jid)}/messages",
-            params={"limit": str(fetch_n), "offset": "0", **_NO_MEDIA},
+            f"/api/{self._session_name}/chats/{_to_waha_jid(jid)}/messages", params=params
         )
         real = [m for m in (messages or []) if _is_real_message(m)]
         if since is not None:
-            # Filtered here rather than by WAHA, so it holds on any engine.
+            # Checked again here, so an engine that ignores the filter is still right.
             real = [m for m in real if (m.get("timestamp") or 0) >= since]
         page = real[offset : offset + limit]
         if not page:

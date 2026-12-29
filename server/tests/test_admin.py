@@ -632,3 +632,56 @@ def test_initials(name, email, expected):
     from botsapp.admin.templates import initials
 
     assert initials(name, email) == expected
+
+
+# ── Digest page (docs/decisions/0041) ────────────────────────────────────────
+
+
+def test_digest_page_lists_allowed_groups_and_escapes_text(client):
+    client.chat_db.list_allowed_jids.return_value = {"g1@g.us"}
+    client.chat_db.get_chat_metadata.return_value = {"tags": ["Digest"]}
+    client.chat_db.get_digest_instructions.return_value = "</textarea><script>"
+    client.bridge.list_groups.return_value = [
+        GroupInfo(jid="g1@g.us", name="School <b>"),
+        GroupInfo(jid="g2@g.us", name="Not shared"),
+    ]
+    r = client.get("/digest")
+    assert r.status_code == 200
+    assert 'name="group" value="g1@g.us" checked' in r.text
+    assert "School &lt;b&gt;" in r.text
+    assert "Not shared" not in r.text
+    assert "</textarea><script>" not in r.text
+    assert "Run my WhatsApp digest" in r.text
+
+
+def test_digest_page_works_while_whatsapp_is_down(client):
+    client.chat_db.list_allowed_jids.return_value = set()
+    client.chat_db.get_digest_instructions.return_value = "keep me"
+    client.bridge.list_groups.side_effect = RuntimeError("down")
+    r = client.get("/digest")
+    assert r.status_code == 200
+    assert "keep me" in r.text
+    assert "Couldn&#x27;t load your groups" in r.text
+
+
+def test_saving_the_digest_changes_only_listed_allowed_groups(client):
+    tags = {"on@g.us": ["a"], "off@g.us": ["digest", "b"], "kept@g.us": ["digest"]}
+    client.chat_db.list_allowed_jids.return_value = {*tags}
+    client.chat_db.get_chat_metadata.side_effect = lambda jid: {"tags": tags[jid]}
+    r = client.post(
+        "/digest",
+        data={
+            "shown": ["on@g.us", "off@g.us", "forged@g.us"],
+            "group": ["on@g.us", "forged@g.us"],
+            "instructions": " dates first ",
+        },
+        headers={"origin": "http://testserver"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    saved = {
+        c.kwargs["jid"]: c.kwargs["tags"]
+        for c in client.chat_db.upsert_chat_metadata.await_args_list
+    }
+    assert saved == {"on@g.us": ["a", "digest"], "off@g.us": ["b"]}
+    client.chat_db.set_digest_instructions.assert_awaited_once_with("dates first")

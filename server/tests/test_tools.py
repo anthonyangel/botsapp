@@ -33,6 +33,7 @@ from botsapp.tools import (
     get_admin_url,
     get_chat_metadata,
     get_connection_status,
+    get_digest_settings,
     get_group_info,
     get_media,
     leave_group,
@@ -1740,3 +1741,18 @@ async def test_list_messages_rejects_a_bad_since(mock_message_store: AsyncMock):
     with pytest.raises(ToolError, match="ISO-8601"):
         await list_messages(jid="1@g.us", since="yesterday")
     mock_message_store.list_messages.assert_not_awaited()
+
+
+async def test_get_digest_settings_lists_only_tagged_allowed_groups(
+    mock_db: AsyncMock, mock_bridge: AsyncMock
+):
+    mock_db.list_allowed_jids.return_value = {"a@g.us", "b@g.us"}
+    mock_db.search_by_tags.return_value = [{"jid": "a@g.us"}, {"jid": "hidden@g.us"}]
+    mock_db.get_digest_instructions.return_value = "dates first"
+    mock_bridge.list_groups.return_value = [
+        GroupInfo(jid=jid, name=jid) for jid in ("a@g.us", "b@g.us", "hidden@g.us")
+    ]
+    result = await get_digest_settings()
+    assert result.instructions == "dates first"
+    assert [g.jid for g in result.groups] == ["a@g.us"]
+    mock_db.search_by_tags.assert_awaited_once_with(tags=["digest"])

@@ -361,3 +361,18 @@ async def test_two_processes_migrating_an_old_database_at_once_both_succeed(tmp_
         results = await asyncio.gather(a.ensure_schema(), b.ensure_schema(), return_exceptions=True)
         await asyncio.gather(a.close(), b.close())
         assert [r for r in results if isinstance(r, Exception)] == []
+
+
+async def test_digest_instructions_are_per_viewer_and_dropped_on_revoke(db: DatabaseManager):
+    await _two_users(db)
+    with pytest.raises(PermissionError):
+        await db.set_digest_instructions("default", "her@example.com", "x")
+    await db.grant_account("default", "her@example.com")
+    await db.set_digest_instructions("default", "her@example.com", "hers")
+    await db.set_digest_instructions("default", "me@example.com", "mine")
+    await db.set_digest_instructions("default", "me@example.com", "mine, edited")
+    assert await db.get_digest_instructions("default", "her@example.com") == "hers"
+    assert await db.get_digest_instructions("default", "me@example.com") == "mine, edited"
+    await db.revoke_account("default", "her@example.com")
+    await db.grant_account("default", "her@example.com")
+    assert await db.get_digest_instructions("default", "her@example.com") == ""
