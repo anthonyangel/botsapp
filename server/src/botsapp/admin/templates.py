@@ -196,7 +196,15 @@ def _select_account_form(account_id: str, *, label: str, next_url: str | None = 
     )
 
 
-_NAV_ITEMS = (("Session", "/"), ("Chats & Groups", "/chats"), ("Users", "/users"))
+_NAV_ITEMS = (
+    ("Session", "/"),
+    (
+        "Chats & Groups",
+        "/chats",
+    ),
+    ("Digest", "/digest"),
+    ("Users", "/users"),
+)
 
 
 def _nav_html(active: str = "") -> str:
@@ -1325,6 +1333,59 @@ def browse_page(
     <script>{_BROWSE_JS}</script>
     """
     return _page("Chats & Groups", body, bridge_name)
+
+
+# What to ask Claude once, and an example of the task it then schedules.
+DIGEST_SETUP_PROMPT = "Set up my WhatsApp digest"
+DIGEST_TASK_EXAMPLE = "Run my WhatsApp digest. Group by tags. Put anything needing a reply first."
+
+
+def digest_page(
+    groups: list[dict[str, Any]],
+    *,
+    saved: bool = False,
+    error: str = "",
+) -> str:
+    """``/digest``: the digest's groups, and the prompt to schedule
+    (docs/decisions/0041)."""
+    boxes = []
+    for g in groups:
+        jid = html.escape(g["jid"], quote=True)
+        checked = " checked" if g["included"] else ""
+        boxes.append(
+            f'<input type="hidden" name="shown" value="{jid}">'
+            f'<label class="wa-cluster wa-gap-xs">'
+            f'<input type="checkbox" name="group" value="{jid}"{checked}> '
+            f"{html.escape(g['name'])}</label>"
+        )
+    listing = "".join(boxes) or (
+        '<p class="note">No groups to choose from. Make a group visible on the '
+        f'<a href="{p("/chats")}">Chats &amp; Groups page</a> first.</p>'
+    )
+    settings = f"""
+    <wa-card class="account-card">
+      <form method="post" action="{p("/digest")}" class="wa-stack wa-gap-m">
+        <strong>Groups in the digest</strong>
+        <div class="wa-stack wa-gap-2xs">{listing}</div>
+        <div><wa-button type="submit" variant="brand">Save</wa-button></div>
+      </form>
+    </wa-card>"""
+    schedule = f"""
+    <wa-card class="account-card">
+      <div class="wa-stack wa-gap-s">
+        <strong>Schedule it in Claude</strong>
+        <p>With the botsapp connector on, ask Claude this. It asks when and how you want
+        the digest, then creates the daily task.</p>
+        <div class="wa-cluster wa-gap-xs">
+          <code class="mcp-url">{DIGEST_SETUP_PROMPT}</code>
+          <wa-copy-button value="{DIGEST_SETUP_PROMPT}" copy-label="Copy prompt"></wa-copy-button>
+        </div>
+        <p class="note">Or create the task yourself, with a prompt such as
+        "{DIGEST_TASK_EXAMPLE}" Group changes made here apply to the next run.</p>
+      </div>
+    </wa-card>"""
+    notice = "Digest settings saved." if saved else ""
+    return _page("Digest", _flash(notice, error) + settings + schedule)
 
 
 def _flash(notice: str, error: str) -> str:

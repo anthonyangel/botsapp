@@ -33,6 +33,7 @@ from botsapp.tools import (
     get_admin_url,
     get_chat_metadata,
     get_connection_status,
+    get_digest_settings,
     get_group_info,
     get_media,
     leave_group,
@@ -42,6 +43,7 @@ from botsapp.tools import (
     list_labels,
     list_messages,
     list_newsletters,
+    manage_tags,
     mark_read,
     remove_tag,
     search_messages,
@@ -55,6 +57,7 @@ from botsapp.tools import (
     set_group_name,
     set_group_topic,
     update_group_participants,
+    update_tags,
 )
 
 
@@ -190,7 +193,7 @@ async def test_list_messages_passes_all_params(mock_message_store: AsyncMock):
     mock_message_store.list_messages.return_value = []
     await list_messages(jid="972123@s.whatsapp.net", limit=20, offset=40)
     mock_message_store.list_messages.assert_awaited_once_with(
-        jid="972123@s.whatsapp.net", limit=21, offset=40
+        jid="972123@s.whatsapp.net", limit=21, offset=40, since=None
     )
 
 
@@ -198,7 +201,7 @@ async def test_list_messages_defaults(mock_message_store: AsyncMock):
     mock_message_store.list_messages.return_value = []
     await list_messages(jid="972123@s.whatsapp.net")
     mock_message_store.list_messages.assert_awaited_once_with(
-        jid="972123@s.whatsapp.net", limit=51, offset=0
+        jid="972123@s.whatsapp.net", limit=51, offset=0, since=None
     )
 
 
@@ -206,7 +209,7 @@ async def test_list_messages_clamps_excessive_limit(mock_message_store: AsyncMoc
     mock_message_store.list_messages.return_value = []
     await list_messages(jid="972123@s.whatsapp.net", limit=1_000_000)
     mock_message_store.list_messages.assert_awaited_once_with(
-        jid="972123@s.whatsapp.net", limit=201, offset=0
+        jid="972123@s.whatsapp.net", limit=201, offset=0, since=None
     )
 
 
@@ -1721,3 +1724,69 @@ async def test_missing_media_while_disconnected_names_the_connection(
     mock_bridge.get_connection_state.return_value = "disconnected"
     with pytest.raises(ToolError, match="stopped"):
         await get_media("m1")
+
+
+@pytest.mark.parametrize(
+    "since", ["2026-03-01T07:00:00Z", "2026-03-01T08:00:00+01:00", "2026-03-01T07:00:00"]
+)
+async def test_list_messages_since_is_passed_as_unix_seconds(
+    mock_message_store: AsyncMock, since: str
+):
+    mock_message_store.list_messages.return_value = []
+    await list_messages(jid="1@g.us", since=since)
+    mock_message_store.list_messages.assert_awaited_once_with(
+        jid="1@g.us", limit=51, offset=0, since=1772348400.0
+    )
+
+
+async def test_list_messages_rejects_a_bad_since(mock_message_store: AsyncMock):
+    with pytest.raises(ToolError, match="ISO-8601"):
+        await list_messages(jid="1@g.us", since="yesterday")
+    mock_message_store.list_messages.assert_not_awaited()
+
+
+async def test_get_digest_settings_lists_only_tagged_allowed_groups(
+    mock_db: AsyncMock, mock_bridge: AsyncMock
+):
+    mock_db.list_allowed_jids.return_value = {"a@g.us", "b@g.us"}
+    mock_db.search_by_tags.return_value = [{"jid": "a@g.us"}, {"jid": "hidden@g.us"}]
+    mock_db.get_chat_metadata.return_value = {"tags": ["Digest", "Matan"]}
+    mock_bridge.list_groups.return_value = [
+        GroupInfo(jid=jid, name=jid) for jid in ("a@g.us", "b@g.us", "hidden@g.us")
+    ]
+    result = await get_digest_settings()
+    assert [(g.jid, g.tags) for g in result.groups] == [("a@g.us", ["Matan"])]
+    mock_db.search_by_tags.assert_awaited_once_with(tags=["digest"])
+
+
+# ── Tag manager (docs/decisions/0042) ────────────────────────────────────────
+
+
+async def test_manage_tags_lists_visible_chats_and_groups_but_not_communities(
+    mock_db: AsyncMock, mock_bridge: AsyncMock, mock_message_store: AsyncMock
+):
+    mock_db.list_allowed_jids.return_value = {"a@g.us", "c@g.us", "d@s.whatsapp.net"}
+    mock_message_store.get_chats.return_value = [{"jid": "d@s.whatsapp.net", "name": "Dana"}]
+    mock_bridge.list_groups.return_value = [
+        GroupInfo(jid="a@g.us", name="School"),
+        GroupInfo(jid="c@g.us", name="Community", is_community=True),
+        GroupInfo(jid="hidden@g.us", name="Hidden"),
+    ]
+    mock_db.get_chat_metadata.return_value = {"tags": ["family"]}
+    board = await manage_tags()
+    assert [(c.name, c.kind) for c in board.chats] == [("School", "group"), ("Dana", "chat")]
+
+
+async def test_update_tags_keeps_other_tags_and_counts_changes(mock_db: AsyncMock):
+    tags = {"a@g.us": ["Old", "keep"], "b@g.us": ["new"]}
+    mock_db.get_chat_metadata.side_effect = lambda jid: {"tags": tags[jid]}
+    result = await update_tags(jids=["a@g.us", "b@g.us"], add=["new"], remove=["old"])
+    assert result.updated == 1
+    mock_db.upsert_chat_metadata.assert_awaited_once_with(jid="a@g.us", tags=["keep", "new"])
+
+
+async def test_update_tags_changes_nothing_if_any_chat_is_hidden(mock_db: AsyncMock):
+    mock_db.list_allowed_jids.return_value = {"a@g.us"}
+    with pytest.raises(ToolError, match="allowlist"):
+        await update_tags(jids=["a@g.us", "hidden@g.us"], add=["x"])
+    mock_db.upsert_chat_metadata.assert_not_awaited()

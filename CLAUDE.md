@@ -15,7 +15,7 @@ change, deploy topology, storage choice), **add a new numbered decision
 record** rather than just changing code — supersede old records explicitly
 (state which parts) rather than deleting them; the log is meant to stay an
 honest history, not just the current state. `docs/decisions/README.md` has
-been kept in date order, current through 0040.
+been kept in date order, current through 0043.
 
 There is no `docs/plans/` anymore — implementation plans are deleted once
 landed, on purpose (see the convention note in [docs/decisions/README.md](docs/decisions/README.md)):
@@ -34,7 +34,7 @@ Three logical services, two Fly apps once deployed ([0013](docs/decisions/0013-s
 |---|---|---|
 | `waha` | WhatsApp bridge, NOWEB engine (`devlikeapro/waha:noweb-<version>` on Fly, `noweb-arm-<version>` locally — version-pinned, never `dev`; see [0023](docs/decisions/0023-waha-noweb-version-pinned-images.md)) | private only, always |
 | `mcp-server` | The MCP endpoint (`botsapp.main:app`, internal port 8001 on Fly) | public, via the Caddy proxy below, gated by WorkOS AuthKit login |
-| `admin-ui` | QR login + chat allowlist/tags (`botsapp.admin_main:app`, port 8100) — same image as `mcp-server`, different `command:` | public too, under `/admin` ([0028](docs/decisions/0028-caddy-fronted-admin-ui-public-prefix.md)), behind its own AuthKit login ([0026](docs/decisions/0026-admin-login-authkit-single-org-authn-authz-split.md), `admin/auth.py`); also reachable directly over Fly's private 6PN (`fly proxy`). Needs login settings (`LOCAL_DEV_DISABLE_AUTH` is the local-dev opt-out) |
+| `admin-ui` | QR login, chat allowlist/tags + digest groups (`botsapp.admin_main:app`, port 8100) — same image as `mcp-server`, different `command:` | public too, under `/admin` ([0028](docs/decisions/0028-caddy-fronted-admin-ui-public-prefix.md)), behind its own AuthKit login ([0026](docs/decisions/0026-admin-login-authkit-single-org-authn-authz-split.md), `admin/auth.py`); also reachable directly over Fly's private 6PN (`fly proxy`). Needs login settings (`LOCAL_DEV_DISABLE_AUTH` is the local-dev opt-out) |
 | *(Fly only)* `caddy` | Reverse proxy ([0028](docs/decisions/0028-caddy-fronted-admin-ui-public-prefix.md), `server/Caddyfile`): the only thing Fly's `[http_service]` (port 8000) reaches — routes `/admin/*` to admin-ui, everything else to mcp-server | public |
 
 - `mcp-server` and `admin-ui` share one SQLite file (`chat_metadata.db` — the filename is historical, WAL
@@ -70,8 +70,8 @@ Three logical services, two Fly apps once deployed ([0013](docs/decisions/0013-s
   and managed from the admin UI's Users page (not an env var — see
   [0015](docs/decisions/0015-email-allowlist-in-db.md)), no Google/Cloudflare
   in the stack — see [0005](docs/decisions/0005-authkit-oauth-provider.md), [0010](docs/decisions/0010-drop-cloudflare-two-provider-deploy.md), [0011](docs/decisions/0011-jwt-template-drops-workostokenverifier.md), [0012](docs/decisions/0012-authkitprovider-issuer-trailing-slash-bug.md) (open bug).
-- The MCP server also publishes an Agent Skill (`server/src/botsapp/skills/`, [0039](docs/decisions/0039-skills-over-mcp.md))
-  with usage guidance; the safety rules stay in the server instructions too.
+- The MCP server also publishes Agent Skills (`server/src/botsapp/skills/`, [0039](docs/decisions/0039-skills-over-mcp.md),
+  [0043](docs/decisions/0043-digest-skill-and-setup-prompt.md)) with usage guidance; the safety rules stay in the server instructions too.
 - Deploy target is Fly.io, plain `fly launch`/`fly deploy` against `server/Dockerfile`
   — no `fly mcp *` tooling, no multi-tenant blueprint, see [0002](docs/decisions/0002-flyio-hosting-mechanics.md).
 

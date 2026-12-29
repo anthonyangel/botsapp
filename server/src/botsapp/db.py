@@ -26,6 +26,9 @@ from botsapp._queries import metadata_queries as queries
 
 logger = logging.getLogger(__name__)
 
+# Groups carrying this tag are the ones in the daily digest (docs/decisions/0041).
+DIGEST_TAG = "digest"
+
 
 class DatabaseManager:
     def __init__(self, db_path: str) -> None:

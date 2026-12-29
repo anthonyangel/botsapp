@@ -155,7 +155,8 @@ _INSTRUCTIONS = """\
 Read-only access to the owner's WhatsApp. Nothing can be sent, edited or deleted.
 
 Skill: before using these tools, read the ``whatsapp-reading`` skill. It says how to
-find groups and read messages. The rules below hold with or without it.
+find groups and read messages. For a digest or "what did I miss", read
+``whatsapp-digest`` too. The rules below hold with or without them.
 
 Visibility: only chats the owner has explicitly allowlisted in the admin UI \
 exist as far as this server is concerned. A chat that is not allowlisted is \

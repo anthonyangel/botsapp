@@ -50,11 +50,17 @@ other tool takes an optional `account`. It is required once there are several.
 
 1. Get the chat's `jid` from `list_chats` or `list_groups`.
 2. `list_messages(jid)` returns newest first. Page with the returned `next_offset`
-   until it is null. Stop early once you've reached the period the user asked about.
+   until it is null. When the user asks about a period, pass `since` (ISO-8601 with
+   the user's UTC offset) and only that period comes back.
 3. To find something without knowing the chat, use `search_messages(query)`. Pass
    `jid` to search one chat. The search only covers allowlisted chats.
 4. A message with a `mimetype` has media. Pass its `message_id` to `get_media` for
    the image, or the audio plus a transcript if one could be made.
+
+## Digests and catching up
+
+To set up or run a digest, or answer "what did I miss", read the `whatsapp-digest`
+skill.
 
 ## Summaries and quotes
 
@@ -65,6 +71,12 @@ other tool takes an optional `account`. It is required once there are several.
 
 ## Tags
 
+To see or edit tags across many chats, or to let the user pick digest groups
+themselves, call `manage_tags` (an interactive table where the client supports it).
+`update_tags` changes several chats in one call.
+
 `add_tag`, `remove_tag` and `clear_tags` change the owner's labels, not WhatsApp.
+The `digest` tag puts a group in the digest, so "add this group to my digest" is
+`add_tag(jid, "digest")`.
 Only change them when the user asks. `clear_tags` removes every tag on a chat, so
 confirm which chat first.

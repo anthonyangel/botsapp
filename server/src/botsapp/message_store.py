@@ -44,8 +44,10 @@ class MessageStore(Protocol):
         ...
 
     async def list_messages(
-        self, jid: str, limit: int = 50, offset: int = 0
-    ) -> list[dict[str, Any]]: ...
+        self, jid: str, limit: int = 50, offset: int = 0, since: float | None = None
+    ) -> list[dict[str, Any]]:
+        """Newest first. ``since`` (Unix seconds) drops anything older."""
+        ...
 
     async def search_messages(
         self, query: str, jid: str | None = None, limit: int = 50, offset: int = 0
@@ -118,10 +120,10 @@ class AllowlistedMessageStore:
         return await self._inner.with_last_messages(chats)
 
     async def list_messages(
-        self, jid: str, limit: int = 50, offset: int = 0
+        self, jid: str, limit: int = 50, offset: int = 0, since: float | None = None
     ) -> list[dict[str, Any]]:
         await self._require_allowed(jid)
-        return await self._inner.list_messages(jid=jid, limit=limit, offset=offset)
+        return await self._inner.list_messages(jid=jid, limit=limit, offset=offset, since=since)
 
     async def search_messages(
         self, query: str, jid: str | None = None, limit: int = 50, offset: int = 0
