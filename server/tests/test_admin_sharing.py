@@ -17,6 +17,7 @@ from stub_authkit import StubAuthKit
 import botsapp.admin.app as admin_app
 import botsapp.admin.auth as auth
 import botsapp.state as state
+from botsapp.admin import avatars
 from botsapp.bridge import SessionStatus
 
 BASE = "https://admin.example.test"
@@ -55,8 +56,10 @@ def client(monkeypatch, tmp_path) -> Iterator[TestClient]:
         return bridge
 
     monkeypatch.setattr(admin_app, "_bridge", fake_bridge)
+    avatars.clear()
     with TestClient(admin_app.app, base_url=BASE, follow_redirects=False) as c:
         c.cfg = cfg
+        c.bridge = bridge
         yield c
 
 
@@ -284,3 +287,14 @@ async def test_aliases_are_added_and_removed_for_the_signed_in_user_only(client,
 async def test_an_unusable_alias_is_refused(client, shared):
     _as(client, HER)
     assert _post(client, "/tag-aliases/add", tag="BA", alias="ba").status_code == 400
+
+
+async def test_a_viewer_gets_no_picture_for_a_chat_not_shared_with_them(client, shared):
+    client.bridge.get_avatar_url.return_value = "https://pps.example/p.jpg"
+    body = {"jids": [SHARED, PRIVATE]}
+    _as(client, SAM)
+    r = client.post("/chats/avatars.json", json=body, headers={"origin": BASE})
+    assert set(r.json()) == {SHARED, PRIVATE}
+    _as(client, HER)  # the owner's lookups are cached by now
+    r = client.post("/chats/avatars.json", json=body, headers={"origin": BASE})
+    assert set(r.json()) == {SHARED}
