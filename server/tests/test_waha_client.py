@@ -1366,3 +1366,15 @@ async def test_search_messages_raises_when_every_fetch_fails(client, aresponses)
     )
     with pytest.raises(RuntimeError):
         await client.search_messages(query="x", jid="1@s.whatsapp.net")
+
+
+async def test_list_messages_since_drops_older_messages_before_paging(client, aresponses):
+    raw = [{"id": f"m{t}", "from": "1@c.us", "body": "x", "timestamp": t} for t in (300, 200, 100)]
+    aresponses.add(
+        response=aresponses.Response(text=json.dumps(raw), content_type="application/json"),
+    )
+    client._resolve_chat_name = AsyncMock(return_value="A")
+    client._contact_names = AsyncMock(return_value={})
+    client._lid_to_phone = AsyncMock(return_value={})
+    rows = await client.list_messages("1@s.whatsapp.net", since=200)
+    assert [r["message_id"] for r in rows] == ["m300", "m200"]

@@ -845,7 +845,7 @@ class WAHAClient:
         return self._chat_summary_from_raw(c) if c else None
 
     async def list_messages(
-        self, jid: str, limit: int = 50, offset: int = 0
+        self, jid: str, limit: int = 50, offset: int = 0, since: float | None = None
     ) -> list[dict[str, Any]]:
         # Over-fetch and filter client-side: WAHA's limit/offset paginate
         # the *raw* feed, which includes protocol/system noise (see
@@ -859,6 +859,9 @@ class WAHAClient:
             params={"limit": str(fetch_n), "offset": "0", **_NO_MEDIA},
         )
         real = [m for m in (messages or []) if _is_real_message(m)]
+        if since is not None:
+            # Filtered here rather than by WAHA, so it holds on any engine.
+            real = [m for m in real if (m.get("timestamp") or 0) >= since]
         page = real[offset : offset + limit]
         if not page:
             return []

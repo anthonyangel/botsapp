@@ -34,6 +34,7 @@ import logging
 import mimetypes
 import os
 from dataclasses import asdict
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastmcp import Context
@@ -278,6 +279,19 @@ async def _fail_whatsapp(tool: str, exc: Exception, account: str | None) -> Tool
     return _fail(tool, exc)
 
 
+def _parse_since(since: str | None) -> float | None:
+    """An ISO-8601 ``since`` argument as Unix seconds; UTC when it has no offset."""
+    if not since:
+        return None
+    try:
+        parsed = datetime.fromisoformat(since)
+    except ValueError:
+        raise ToolError(
+            f"since must be an ISO-8601 time such as 2026-03-01T07:00:00Z, not '{since}'"
+        ) from None
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp()
+
+
 async def _require_allowed(scope: Scope, jid: str) -> None:
     """Raise ChatNotAllowedError unless ``jid`` is on the caller's allowlist.
 
@@ -493,7 +507,11 @@ async def list_labels(account: str | None = None) -> list[Label]:
     annotations=_READ_WHATSAPP,
 )
 async def list_messages(
-    jid: str, limit: int = 50, offset: int = 0, account: str | None = None
+    jid: str,
+    limit: int = 50,
+    offset: int = 0,
+    account: str | None = None,
+    since: str | None = None,
 ) -> MessagePage:
     """List messages in a chat, newest first.
 
@@ -505,6 +523,9 @@ async def list_messages(
         limit: Max messages to return (default 50, capped at 200).
         offset: Pagination offset (default 0).
         account: WhatsApp account id (see list_accounts); optional when you have only one.
+        since: Only return messages at or after this ISO-8601 time, e.g.
+            "2026-03-01T07:00:00+01:00". Without an offset it is read as UTC.
+            next_offset is then null once that time is reached.
 
     Returns:
         Object with ``items`` (messages with fields: message_id, from,
@@ -519,7 +540,9 @@ async def list_messages(
     try:
         scope = await resolve_scope(account)
         limit = max(1, min(limit, MAX_LIST_LIMIT))
-        rows = await scope.store.list_messages(jid=jid, limit=limit + 1, offset=offset)
+        rows = await scope.store.list_messages(
+            jid=jid, limit=limit + 1, offset=offset, since=_parse_since(since)
+        )
         return MessagePage.model_validate(_page(rows, limit, offset))
     except Exception as exc:
         raise await _fail_whatsapp("list_messages", exc, account) from exc

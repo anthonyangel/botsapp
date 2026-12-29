@@ -83,7 +83,7 @@ async def test_list_messages_delegates_when_allowed(wrapped, inner):
     inner.list_messages.return_value = [{"message_id": "m1"}]
     result = await wrapped.list_messages(jid="allowed@g.us", limit=10, offset=5)
     assert result == [{"message_id": "m1"}]
-    inner.list_messages.assert_awaited_once_with(jid="allowed@g.us", limit=10, offset=5)
+    inner.list_messages.assert_awaited_once_with(jid="allowed@g.us", limit=10, offset=5, since=None)
 
 
 async def test_search_messages_with_jid_raises_when_not_allowed(wrapped, inner):

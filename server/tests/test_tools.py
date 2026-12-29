@@ -190,7 +190,7 @@ async def test_list_messages_passes_all_params(mock_message_store: AsyncMock):
     mock_message_store.list_messages.return_value = []
     await list_messages(jid="972123@s.whatsapp.net", limit=20, offset=40)
     mock_message_store.list_messages.assert_awaited_once_with(
-        jid="972123@s.whatsapp.net", limit=21, offset=40
+        jid="972123@s.whatsapp.net", limit=21, offset=40, since=None
     )
 
 
@@ -198,7 +198,7 @@ async def test_list_messages_defaults(mock_message_store: AsyncMock):
     mock_message_store.list_messages.return_value = []
     await list_messages(jid="972123@s.whatsapp.net")
     mock_message_store.list_messages.assert_awaited_once_with(
-        jid="972123@s.whatsapp.net", limit=51, offset=0
+        jid="972123@s.whatsapp.net", limit=51, offset=0, since=None
     )
 
 
@@ -206,7 +206,7 @@ async def test_list_messages_clamps_excessive_limit(mock_message_store: AsyncMoc
     mock_message_store.list_messages.return_value = []
     await list_messages(jid="972123@s.whatsapp.net", limit=1_000_000)
     mock_message_store.list_messages.assert_awaited_once_with(
-        jid="972123@s.whatsapp.net", limit=201, offset=0
+        jid="972123@s.whatsapp.net", limit=201, offset=0, since=None
     )
 
 
@@ -1721,3 +1721,22 @@ async def test_missing_media_while_disconnected_names_the_connection(
     mock_bridge.get_connection_state.return_value = "disconnected"
     with pytest.raises(ToolError, match="stopped"):
         await get_media("m1")
+
+
+@pytest.mark.parametrize(
+    "since", ["2026-03-01T07:00:00Z", "2026-03-01T08:00:00+01:00", "2026-03-01T07:00:00"]
+)
+async def test_list_messages_since_is_passed_as_unix_seconds(
+    mock_message_store: AsyncMock, since: str
+):
+    mock_message_store.list_messages.return_value = []
+    await list_messages(jid="1@g.us", since=since)
+    mock_message_store.list_messages.assert_awaited_once_with(
+        jid="1@g.us", limit=51, offset=0, since=1772348400.0
+    )
+
+
+async def test_list_messages_rejects_a_bad_since(mock_message_store: AsyncMock):
+    with pytest.raises(ToolError, match="ISO-8601"):
+        await list_messages(jid="1@g.us", since="yesterday")
+    mock_message_store.list_messages.assert_not_awaited()
