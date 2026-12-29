@@ -131,7 +131,7 @@ class ChatView:
     me: str = ""
     owner: str = ""
     viewers: tuple[str, ...] = ()  # the owner's choices: themself first, then grants
-    tag_aliases: tuple[tuple[str, ...], ...] = ()  # the signed-in user's own (0044)
+    tag_aliases: tuple[tuple[str, ...], ...] = ()  # the signed-in user's own (0045)
 
 
 _DEFAULT_CHAT_VIEW = ChatView()  # frozen, so safe as a shared default

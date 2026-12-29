@@ -266,7 +266,7 @@ async def test_accounts_page_links_each_viewer_to_their_chat_choices(client, sha
     assert "Choose chats" in page and "viewer%3Dher%40example.com" in page
 
 
-# ── tag aliases (0044) ───────────────────────────────────────────────────────
+# ── tag aliases (0045) ───────────────────────────────────────────────────────
 
 
 async def test_aliases_are_added_and_removed_for_the_signed_in_user_only(client, shared):

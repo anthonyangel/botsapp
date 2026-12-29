@@ -20,6 +20,7 @@ from fastmcp.skills.provider import SkillsDirectoryProvider
 from mcp.types import Icon
 
 import botsapp.state as state
+from botsapp import media_links
 from botsapp.bridge_factory import (
     bridge_provider_name,
     build_registry,
@@ -194,3 +195,7 @@ mcp = FastMCP(
     ],
     providers=[SkillsDirectoryProvider(_SKILLS_DIR)],
 )
+
+# get_media()'s download links (0044). Deliberately outside the login: the
+# unguessable, short-lived token in the path is the permission.
+mcp.custom_route(media_links.ROUTE, methods=["GET"])(media_links.serve)

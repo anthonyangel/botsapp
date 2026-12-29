@@ -402,7 +402,7 @@ class DatabaseManager:
         matches.sort(key=lambda r: r["updated_at"], reverse=True)
         return matches
 
-    # ── Tag aliases (docs/decisions/0044) ────────────────────────────────
+    # ── Tag aliases (docs/decisions/0045) ────────────────────────────────
     # Per person, across their accounts. They widen tag searches only; the tags
     # stored on chats are never rewritten.
 

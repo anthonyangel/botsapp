@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS chat_access (
 );
 
 -- name: create_tag_aliases_table#
--- Names one person treats as the same tag (docs/decisions/0044). Rows sharing
+-- Names one person treats as the same tag (docs/decisions/0045). Rows sharing
 -- a group_id are aliases of each other; name_key is the casefolded name.
 CREATE TABLE IF NOT EXISTS tag_aliases (
     viewer_email TEXT NOT NULL REFERENCES users (email),

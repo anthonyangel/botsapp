@@ -595,7 +595,7 @@ async def save_digest(request: Request) -> Response:
 
 
 async def add_tag_alias(request: Request) -> Response:
-    """Aliases are the signed-in user's own (docs/decisions/0044): there is no
+    """Aliases are the signed-in user's own (docs/decisions/0045): there is no
     ``?viewer=``, so an owner can't edit someone else's."""
     assert state.db is not None
     form = await request.form()

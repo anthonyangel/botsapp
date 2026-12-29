@@ -1,4 +1,4 @@
-# 0044 — Tag aliases, per person, applied when searching
+# 0045 — Tag aliases, per person, applied when searching
 
 **Status:** Decided and implemented (2026-12). Adds to [0007](0007-sqlite-for-metadata-store.md)
 and [0025](0025-multi-tenancy-users-accounts-grants.md); supersedes nothing.

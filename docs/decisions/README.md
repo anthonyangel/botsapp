@@ -45,7 +45,8 @@ Lightweight architecture-decision records for `botsapp`. Read in order — each 
 - [0041 — Digest groups live in botsapp; the digest and its wording live in the agent](0041-digest-settings-in-admin-ui.md) *(adds to 0004/0007; supersedes nothing)*
 - [0042 — A tag manager as an MCP App](0042-tag-manager-mcp-app.md) *(adds a UI over MCP)*
 - [0043 — A digest skill and a setup prompt](0043-digest-skill-and-setup-prompt.md) *(extends 0039/0041)*
-- [0044 — Tag aliases, per person, applied when searching](0044-tag-aliases.md) *(adds to 0007/0025; supersedes nothing)*
+- [0044 — Media download links go through botsapp; the files stay in Tigris](0044-media-links-proxied-through-botsapp.md) *(extends 0017)*
+- [0045 — Tag aliases, per person, applied when searching](0045-tag-aliases.md) *(adds to 0007/0025; supersedes nothing)*
 
 This log exists because the project's first build (WuzAPI + a hand-rolled server, full write access, no auth) silently diverged from an earlier plan (WAHA, native read-only MCP) with nothing recorded about why. Add a new numbered entry here for the next architectural pivot instead of letting it happen unrecorded again — supersede old records explicitly (name which parts, as 0010/0011/0013 do above) rather than editing or deleting them.
 

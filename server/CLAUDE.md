@@ -73,6 +73,8 @@ Fly binds loopback-only instead of the public interface.
 - `session.py` — WhatsApp session/QR pairing logic for the admin UI's per-account pairing
   controls, the only place pairing happens. MCP can only read a coarse connection state
   ([0040](../docs/decisions/0040-mcp-reads-connection-state.md)).
+- `media_links.py` — `get_media()`'s 15-minute download links, served at `/media/...` without a
+  login and streamed from Tigris (`object_storage.py`) ([0044](../docs/decisions/0044-media-links-proxied-through-botsapp.md)).
 - `tools.py` — the `@mcp.tool()`-decorated MCP tools. Every tool that
   mutates WhatsApp state is tagged `"outbound"`; `app.py` wires
   `restrict_tag("outbound", scopes=["whatsapp:send"])` against a scope no

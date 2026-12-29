@@ -363,7 +363,7 @@ async def test_two_processes_migrating_an_old_database_at_once_both_succeed(tmp_
         assert [r for r in results if isinstance(r, Exception)] == []
 
 
-# ── tag aliases (0044) ───────────────────────────────────────────────────────
+# ── tag aliases (0045) ───────────────────────────────────────────────────────
 
 
 async def _tagged(db: DatabaseManager, viewer: str, jid: str, tag: str) -> None:
