@@ -1750,13 +1750,11 @@ async def test_get_digest_settings_lists_only_tagged_allowed_groups(
 ):
     mock_db.list_allowed_jids.return_value = {"a@g.us", "b@g.us"}
     mock_db.search_by_tags.return_value = [{"jid": "a@g.us"}, {"jid": "hidden@g.us"}]
-    mock_db.get_digest_instructions.return_value = "dates first"
     mock_db.get_chat_metadata.return_value = {"tags": ["Digest", "Matan"]}
     mock_bridge.list_groups.return_value = [
         GroupInfo(jid=jid, name=jid) for jid in ("a@g.us", "b@g.us", "hidden@g.us")
     ]
     result = await get_digest_settings()
-    assert result.instructions == "dates first"
     assert [(g.jid, g.tags) for g in result.groups] == [("a@g.us", ["Matan"])]
     mock_db.search_by_tags.assert_awaited_once_with(tags=["digest"])
 
@@ -1775,7 +1773,6 @@ async def test_manage_tags_lists_visible_chats_and_groups_but_not_communities(
         GroupInfo(jid="hidden@g.us", name="Hidden"),
     ]
     mock_db.get_chat_metadata.return_value = {"tags": ["family"]}
-    mock_db.get_digest_instructions.return_value = ""
     board = await manage_tags()
     assert [(c.name, c.kind) for c in board.chats] == [("School", "group"), ("Dana", "chat")]
 

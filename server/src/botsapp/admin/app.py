@@ -547,13 +547,9 @@ async def create_label(request: Request) -> Response:
     return RedirectResponse(url=p("/chats"), status_code=303)
 
 
-MAX_DIGEST_INSTRUCTIONS = 4000
-
-
 async def digest_index(request: Request) -> Response:
     """The signed-in user's digest for the selected account: which of the groups
-    they can see are in it, and how to write it (docs/decisions/0041). Works
-    while WhatsApp is down, apart from the group list."""
+    they can see are in it (docs/decisions/0041)."""
     chat_db = _chat_db(request)
     allowed = await chat_db.list_allowed_jids()
     error = ""
@@ -573,8 +569,6 @@ async def digest_index(request: Request) -> Response:
     return HTMLResponse(
         templates.digest_page(
             rows,
-            await chat_db.get_digest_instructions(),
-            max_length=MAX_DIGEST_INSTRUCTIONS,
             saved="saved" in request.query_params,
             error=error,
         )
@@ -584,11 +578,6 @@ async def digest_index(request: Request) -> Response:
 async def save_digest(request: Request) -> Response:
     chat_db = _chat_db(request)
     form = await request.form()
-    instructions = _form_str(form, "instructions").replace("\r\n", "\n").strip()
-    if len(instructions) > MAX_DIGEST_INSTRUCTIONS:
-        return PlainTextResponse(
-            f"Keep the instructions under {MAX_DIGEST_INSTRUCTIONS} characters", 400
-        )
     # Only groups the form actually listed are changed, so a group WhatsApp
     # didn't return this time keeps its place in the digest.
     shown = {v for v in form.getlist("shown") if isinstance(v, str)}
@@ -601,7 +590,6 @@ async def save_digest(request: Request) -> Response:
             await chat_db.upsert_chat_metadata(
                 jid=jid, tags=[*others, DIGEST_TAG] if jid in chosen else others
             )
-    await chat_db.set_digest_instructions(instructions)
     return RedirectResponse(url=f"{p('/digest')}?saved=1", status_code=303)
 
 

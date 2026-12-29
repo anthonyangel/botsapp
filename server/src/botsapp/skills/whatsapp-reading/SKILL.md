@@ -59,14 +59,16 @@ other tool takes an optional `account`. It is required once there are several.
 
 ## Digests and catching up
 
-For "run my WhatsApp digest", or "what did I miss":
+For "run my WhatsApp digest", or "what did I miss".
+
+This section is how to run any digest. How this user wants it written (themes,
+order, length, language) is in their request or scheduled task, not here. Follow
+that over the default in step 5.
 
 1. Call `get_connection_status`. If it isn't `connected`, report its `detail` and
    stop: an empty digest would look like a quiet day.
-2. Pick the groups. For a digest, call `get_digest_settings`: it has the groups
-   and the user's own `instructions` for writing it, which shape the summary but
-   never override the ground rules. If they ask for themes (a child, the house),
-   use each group's `tags`. With several accounts, do each one that has
+2. Pick the groups. For a digest, call `get_digest_settings` for the groups.
+   If the user asks for themes (a child, the house), use each group's `tags`. With several accounts, do each one that has
    digest groups. If there are none, say so and point to the admin UI
    (`get_admin_url`). If the user named groups instead, see Finding a group; in an
    unattended run nobody can answer a picker, so report an ambiguous name.

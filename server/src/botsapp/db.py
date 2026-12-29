@@ -68,7 +68,6 @@ class DatabaseManager:
         await self._add_missing_account_columns()
         await queries.create_grants_table(self.connection)
         await queries.create_chat_access_table(self.connection)
-        await queries.create_digest_settings_table(self.connection)
         await self._drop_adopted_legacy_tables()
         await self.connection.commit()
 
@@ -185,7 +184,6 @@ class DatabaseManager:
             raise ValueError(f"{email} still owns {owned['n']} account(s)")
         await queries.delete_user_grants(self.connection, email=email)
         await queries.delete_user_chat_access(self.connection, email=email)
-        await queries.delete_user_digest_settings(self.connection, email=email)
         await queries.delete_user(self.connection, email=email)
         await self.connection.commit()
 
@@ -247,7 +245,6 @@ class DatabaseManager:
         The caller deletes the WAHA session first (see BridgeRegistry)."""
         await queries.delete_account_grants(self.connection, account_id=account_id)
         await queries.delete_account_chat_access(self.connection, account_id=account_id)
-        await queries.delete_account_digest_settings(self.connection, account_id=account_id)
         await queries.delete_account(self.connection, account_id=account_id)
         await self.connection.commit()
 
@@ -293,9 +290,6 @@ class DatabaseManager:
             return
         await queries.remove_grant(self.connection, account_id=account_id, user_email=user)
         await queries.remove_viewer_chat_access(
-            self.connection, account_id=account_id, user_email=user
-        )
-        await queries.remove_viewer_digest_settings(
             self.connection, account_id=account_id, user_email=user
         )
         await self.connection.commit()
@@ -400,31 +394,6 @@ class DatabaseManager:
             r["name"] = r["jid"]
         matches.sort(key=lambda r: r["updated_at"], reverse=True)
         return matches
-
-    # ── Digest settings (0041) ───────────────────────────────────────────
-
-    async def get_digest_instructions(self, account_id: str, viewer_email: str) -> str:
-        viewer = self._normalize_email(viewer_email)
-        if not await self.has_account_access(account_id, viewer):
-            return ""
-        row = await queries.get_digest_instructions(
-            self.connection, account_id=account_id, viewer_email=viewer
-        )
-        return row["instructions"] if row else ""
-
-    async def set_digest_instructions(
-        self, account_id: str, viewer_email: str, instructions: str
-    ) -> None:
-        """Called by the admin UI only. The digest agent follows this text, so
-        nothing in ``tools.py`` may write it."""
-        viewer = await self._require_access(account_id, viewer_email)
-        await queries.set_digest_instructions(
-            self.connection,
-            account_id=account_id,
-            viewer_email=viewer,
-            instructions=instructions,
-        )
-        await self.connection.commit()
 
     # ── Bootstrap ────────────────────────────────────────────────────────
 

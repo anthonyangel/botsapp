@@ -1335,20 +1335,18 @@ def browse_page(
     return _page("Chats & Groups", body, bridge_name)
 
 
-# What the user schedules in Claude; everything else is read from these settings.
+# The start of what the user schedules in Claude; their preferences follow it.
 DIGEST_PROMPT = "Run my WhatsApp digest"
 
 
 def digest_page(
     groups: list[dict[str, Any]],
-    instructions: str,
     *,
-    max_length: int,
     saved: bool = False,
     error: str = "",
 ) -> str:
-    """``/digest``: the digest's groups and instructions, and the one line to
-    schedule (docs/decisions/0041)."""
+    """``/digest``: the digest's groups, and the prompt to schedule
+    (docs/decisions/0041)."""
     boxes = []
     for g in groups:
         jid = html.escape(g["jid"], quote=True)
@@ -1368,12 +1366,6 @@ def digest_page(
       <form method="post" action="{p("/digest")}" class="wa-stack wa-gap-m">
         <strong>Groups in the digest</strong>
         <div class="wa-stack wa-gap-2xs">{listing}</div>
-        <label class="wa-stack wa-gap-2xs">
-          <strong>How to write it</strong>
-          <textarea name="instructions" rows="6" maxlength="{max_length}"
-            placeholder="For example: school dates and anything needing a reply first."
-          >{html.escape(instructions)}</textarea>
-        </label>
         <div><wa-button type="submit" variant="brand">Save</wa-button></div>
       </form>
     </wa-card>"""
@@ -1381,8 +1373,10 @@ def digest_page(
     <wa-card class="account-card">
       <div class="wa-stack wa-gap-s">
         <strong>Schedule it in Claude</strong>
-        <p>Create a daily scheduled task with the botsapp connector and this prompt.
-        Changes made here apply to the next run.</p>
+        <p>Create a daily scheduled task with the botsapp connector, starting with
+        this prompt. Put how you want it written after it, in the task itself, for
+        example: <em>Group by child and house; anything needing a reply first.</em>
+        Group changes made here apply to the next run.</p>
         <div class="wa-cluster wa-gap-xs">
           <code class="mcp-url">{DIGEST_PROMPT}</code>
           <wa-copy-button value="{DIGEST_PROMPT}" copy-label="Copy prompt"></wa-copy-button>

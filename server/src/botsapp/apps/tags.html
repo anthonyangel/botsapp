@@ -40,7 +40,7 @@
   </tr></thead>
   <tbody id="rows"></tbody>
 </table>
-<p class="muted" id="instructions"></p>
+<p class="muted" id="admin"></p>
 <script type="module">
 import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@2.2.0/dist/src/app-with-deps.js";
 
@@ -126,8 +126,7 @@ function render() {
     $("rows").append(tr);
   }
   $("all").checked = rows.length > 0 && rows.every((c) => selected.has(c.jid));
-  $("instructions").textContent =
-    `Digest instructions (edit in the admin UI, ${board.admin_url}): ${board.digest_instructions || "none"}`;
+  $("admin").textContent = `Choose which chats are visible in the admin UI: ${board.admin_url}`;
   renderCount();
 }
 
