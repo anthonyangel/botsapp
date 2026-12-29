@@ -30,6 +30,7 @@ from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import (
     HTMLResponse,
+    JSONResponse,
     PlainTextResponse,
     RedirectResponse,
     Response,
@@ -37,7 +38,7 @@ from starlette.responses import (
 from starlette.routing import Route
 
 import botsapp.state as state
-from botsapp.admin import accounts, auth, templates, users
+from botsapp.admin import accounts, auth, avatars, templates, users
 from botsapp.admin.prefix import p
 from botsapp.bridge_factory import bridge_provider_name, build_registry
 from botsapp.db import DIGEST_TAG, DatabaseManager
@@ -270,9 +271,8 @@ async def chats_index(request: Request) -> Response:
     # Pass the full jid, not just the number — a bridge needs the suffix
     # to tell an @lid (privacy-preserving id) contact from a plain phone
     # number; each bridge's own get_avatar_url translates it as needed.
-    direct_avatars = await asyncio.gather(*(bridge.get_avatar_url(c["jid"]) for c in direct_chats))
     direct_rows: list[dict[str, Any]] = []
-    for chat, avatar in zip(direct_chats, direct_avatars, strict=True):
+    for chat in direct_chats:
         jid = chat["jid"]
         contact = contacts.get(jid)
         display_name = (contact.name if contact else None) or chat.get("name") or jid
@@ -281,7 +281,6 @@ async def chats_index(request: Request) -> Response:
             {
                 "jid": jid,
                 "name": display_name,
-                "avatar_url": avatar,
                 "country_flag": _country_flag(jid),
                 "is_allowed": bool(meta.get("is_allowed")),
                 "tags": meta.get("tags") or [],
@@ -295,18 +294,14 @@ async def chats_index(request: Request) -> Response:
     # get_contacts() (that's phone-number contacts only), so no
     # contact-name enrichment — WAHA's own chat "name" (the channel name)
     # is already the right display name ────────────────────────────────────
-    newsletter_avatars = await asyncio.gather(
-        *(bridge.get_avatar_url(c["jid"]) for c in newsletter_chats)
-    )
     newsletter_rows: list[dict[str, Any]] = []
-    for chat, avatar in zip(newsletter_chats, newsletter_avatars, strict=True):
+    for chat in newsletter_chats:
         jid = chat["jid"]
         meta = await chat_db.get_chat_metadata(jid=jid) or {}
         newsletter_rows.append(
             {
                 "jid": jid,
                 "name": chat.get("name") or jid,
-                "avatar_url": avatar,
                 "is_allowed": bool(meta.get("is_allowed")),
                 "tags": meta.get("tags") or [],
                 "labels": labels_by_jid.get(jid, []),
@@ -362,9 +357,8 @@ async def chats_index(request: Request) -> Response:
     _community_jids.clear()
     _community_jids.update(g.jid for g in community_groups)
 
-    group_avatars = await asyncio.gather(*(bridge.get_avatar_url(g.jid) for g in regular_groups))
     group_rows: list[dict[str, Any]] = []
-    for g, avatar in zip(regular_groups, group_avatars, strict=True):
+    for g in regular_groups:
         meta = await chat_db.get_chat_metadata(jid=g.jid) or {}
         group_rows.append(
             {
@@ -373,25 +367,20 @@ async def chats_index(request: Request) -> Response:
                 "topic": g.topic,
                 "participant_count": g.participant_count,
                 "has_history": g.jid in group_jids_with_history,
-                "avatar_url": avatar,
                 "is_allowed": bool(meta.get("is_allowed")),
                 "tags": meta.get("tags") or [],
                 "labels": labels_by_jid.get(g.jid, []),
             }
         )
 
-    community_avatars = await asyncio.gather(
-        *(bridge.get_avatar_url(g.jid) for g in community_groups)
-    )
     community_rows: list[dict[str, Any]] = []
-    for g, avatar in zip(community_groups, community_avatars, strict=True):
+    for g in community_groups:
         meta = await chat_db.get_chat_metadata(jid=g.jid) or {}
         community_rows.append(
             {
                 "jid": g.jid,
                 "name": g.name or g.jid,
                 "topic": g.topic,
-                "avatar_url": avatar,
                 "is_allowed": bool(meta.get("is_allowed")),
                 "tags": meta.get("tags") or [],
                 "labels": labels_by_jid.get(g.jid, []),
@@ -407,6 +396,11 @@ async def chats_index(request: Request) -> Response:
             "tags": meta.get("tags") or [],
             "labels": labels_by_jid.get(STATUS_BROADCAST_JID, []),
         }
+
+    # Only what's already cached: the page asks for the rest once it's shown
+    # (chat_avatars), so a slow picture lookup can't hold it up.
+    for row in (*direct_rows, *group_rows, *community_rows, *newsletter_rows):
+        row["avatar_known"], row["avatar_url"] = avatars.cached(request.state.account, row["jid"])
 
     grants = await state.db.list_grants(request.state.account) if access.is_owner else []
     token = templates.chat_view.set(
@@ -462,6 +456,30 @@ def _redirect_to_tab(jid: str, viewer: str = "") -> RedirectResponse:
     panel = _PANEL_BY_CLASS[panel_class]
     query = f"?{urlencode({'viewer': viewer})}" if viewer else ""
     return RedirectResponse(url=f"{p('/chats')}{query}#{panel}", status_code=303)
+
+
+async def chat_avatars(request: Request) -> Response:
+    """Profile picture URLs for some of the Chats page's rows. A POST so that
+    jids, which are phone numbers, stay out of access logs."""
+    access = await _chat_access(request)
+    if isinstance(access, Response):
+        return access
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    jids = body.get("jids") if isinstance(body, dict) else None
+    if (
+        not isinstance(jids, list)
+        or len(jids) > avatars.BATCH_LIMIT
+        or not all(isinstance(j, str) and j for j in jids)
+    ):
+        return PlainTextResponse("Bad request", status_code=400)
+    if not access.is_owner:
+        allowed = await access.chat_db.list_allowed_jids()
+        jids = [j for j in jids if j in allowed]
+    urls = await avatars.fetch(await _bridge(request), request.state.account, jids)
+    return JSONResponse(urls)
 
 
 async def toggle_allowed(request: Request) -> Response:
@@ -620,6 +638,7 @@ app = Starlette(
         Route(p("/"), accounts.session_index),
         Route(p("/me"), accounts.me_index),
         Route(p("/chats"), chats_index),
+        Route(p("/chats/avatars.json"), chat_avatars, methods=["POST"]),
         Route(p("/chats/{jid}/allow"), toggle_allowed, methods=["POST"]),
         Route(p("/chats/{jid}/metadata"), save_metadata, methods=["POST"]),
         Route(p("/chats/{jid}/labels"), save_labels, methods=["POST"]),

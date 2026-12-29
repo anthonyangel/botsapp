@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from botsapp.admin import avatars
 from botsapp.admin.prefix import p
 
 _WA_VERSION = "3.14.0"
@@ -430,11 +431,17 @@ def message_page(title: str, message_html: str) -> str:
     return _page(title, f"<wa-card>{message_html}</wa-card>")
 
 
-def _avatar(url: str | None, alt: str) -> str:
+def _avatar(row: dict[str, Any], alt: str) -> str:
+    """A chat's picture. One not looked up yet is marked for the page script
+    to fill in."""
+    url = row.get("avatar_url")
     if url:
-        src = html.escape(url, quote=True)
-        return f'<wa-avatar image="{src}" label="{html.escape(alt, quote=True)}"></wa-avatar>'
-    return f'<wa-avatar label="{html.escape(alt, quote=True)}"></wa-avatar>'
+        attr = f' image="{html.escape(url, quote=True)}"'
+    elif row.get("avatar_known"):
+        attr = ""
+    else:
+        attr = f' data-avatar-jid="{html.escape(row["jid"], quote=True)}"'
+    return f'<wa-avatar{attr} loading="lazy" label="{html.escape(alt, quote=True)}"></wa-avatar>'
 
 
 def _force_repair_form(base: str) -> str:
@@ -827,7 +834,7 @@ def _direct_chat_row(row: dict[str, Any]) -> str:
         data-tags="{tags_json}">
       <td>
         <div class="row-name wa-flank wa-gap-s">
-          {_avatar(row.get("avatar_url"), name)}
+          {_avatar(row, name)}
           <div class="meta wa-stack wa-gap-3xs">
             <span>{html.escape(name)}</span>
             <code>{html.escape(jid)}</code>
@@ -870,7 +877,7 @@ def _group_row(row: dict[str, Any]) -> str:
         data-tags="{tags_json}">
       <td>
         <div class="row-name wa-flank wa-gap-s">
-          {_avatar(row.get("avatar_url"), name)}
+          {_avatar(row, name)}
           <div class="meta wa-stack wa-gap-3xs">
             <span>{html.escape(name)}</span>
             <code>{html.escape(jid)}</code>
@@ -911,7 +918,7 @@ def _community_row(row: dict[str, Any]) -> str:
         data-tags="{tags_json}">
       <td>
         <div class="row-name wa-flank wa-gap-s">
-          {_avatar(row.get("avatar_url"), name)}
+          {_avatar(row, name)}
           <div class="meta wa-stack wa-gap-3xs">
             <span>{html.escape(name)}</span>
             <code>{html.escape(jid)}</code>
@@ -941,7 +948,7 @@ def _newsletter_row(row: dict[str, Any]) -> str:
         data-tags="{tags_json}">
       <td>
         <div class="row-name wa-flank wa-gap-s">
-          {_avatar(row.get("avatar_url"), name)}
+          {_avatar(row, name)}
           <div class="meta wa-stack wa-gap-3xs">
             <span>{html.escape(name)}</span>
             <code>{html.escape(jid)}</code>
@@ -1013,6 +1020,31 @@ def _groups_loaded_note(loaded: int, total: int) -> str:
       should appear here as they get activity, or after a session restart.
     </p>"""
 
+
+# Fills in the pictures the server didn't already have. Batches go one after
+# another, never in parallel: each request may refresh the sign-in session, and
+# concurrent refreshes of one session would sign the user out.
+_AVATAR_JS = f"""
+  (async function (url) {{
+    var waiting = Array.from(document.querySelectorAll("wa-avatar[data-avatar-jid]"));
+    var viewer = new URLSearchParams(location.search).get("viewer");
+    if (viewer) url += "?viewer=" + encodeURIComponent(viewer);
+    for (var i = 0; i < waiting.length; i += {avatars.BATCH_LIMIT}) {{
+      var batch = waiting.slice(i, i + {avatars.BATCH_LIMIT});
+      var response = await fetch(url, {{
+        method: "POST",
+        headers: {{"Content-Type": "application/json"}},
+        body: JSON.stringify({{jids: batch.map(function (a) {{ return a.dataset.avatarJid; }})}}),
+      }});
+      if (!response.ok) return;
+      var urls = await response.json();
+      batch.forEach(function (a) {{
+        var image = urls[a.dataset.avatarJid];
+        if (image) a.setAttribute("image", image);
+      }});
+    }}
+  }})(document.currentScript.dataset.url);
+"""
 
 # Page script for the Chats page. A plain (non-f-string) constant so its braces
 # need no escaping; browse_page() drops it into the page as a value.
@@ -1370,6 +1402,7 @@ def browse_page(
       {status_panel}
     </wa-tab-group>
     <script>{_BROWSE_JS}</script>
+    <script data-url="{p("/chats/avatars.json")}">{_AVATAR_JS}</script>
     """
     return _page("Chats & Groups", body, bridge_name)
 

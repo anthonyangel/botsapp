@@ -10,6 +10,7 @@ injecting mocks into botsapp.state / admin.app._raw_store directly —
 the same pattern conftest.py uses for the MCP server's own tools.
 """
 
+import asyncio
 import dataclasses
 import logging
 from unittest.mock import AsyncMock
@@ -21,6 +22,7 @@ import botsapp.admin.accounts as accounts_module
 import botsapp.admin.app as admin_app
 import botsapp.admin.auth as admin_auth
 import botsapp.state as state
+from botsapp.admin import avatars
 from botsapp.bridge import ContactInfo, GroupInfo, LabelInfo, PairingError, SessionStatus
 from botsapp.db import DatabaseManager
 
@@ -90,6 +92,7 @@ def client(monkeypatch):
         # docstring) — reset between tests so one test's community jid
         # can't leak into the next's redirect-tab lookup.
         admin_app._community_jids.clear()
+        avatars.clear()
         bridge.get_chats.return_value = []
         c.bridge = bridge
         yield c
@@ -682,3 +685,47 @@ def test_saving_the_digest_changes_only_listed_allowed_groups(client):
         for c in client.chat_db.upsert_chat_metadata.await_args_list
     }
     assert saved == {"on@g.us": ["a", "digest"], "off@g.us": ["b"]}
+
+
+# ── profile pictures ─────────────────────────────────────────────────────────
+
+_ALICE = "111@s.whatsapp.net"
+
+
+def test_chats_page_renders_without_waiting_for_pictures(client):
+    client.bridge.get_chats.return_value = [{"jid": _ALICE, "name": "Alice"}]
+    r = client.get("/chats")
+    assert f'data-avatar-jid="{_ALICE}"' in r.text
+    client.bridge.get_avatar_url.assert_not_awaited()
+
+
+def test_avatars_are_fetched_once_and_then_rendered_inline(client):
+    client.bridge.get_chats.return_value = [{"jid": _ALICE, "name": "Alice"}]
+    client.bridge.get_avatar_url.return_value = "https://pps.example/alice.jpg"
+    for _ in range(2):
+        r = client.post("/chats/avatars.json", json={"jids": [_ALICE]})
+        assert r.json() == {_ALICE: "https://pps.example/alice.jpg"}
+    client.bridge.get_avatar_url.assert_awaited_once_with(_ALICE)
+
+    page = client.get("/chats").text
+    assert 'image="https://pps.example/alice.jpg"' in page
+    assert f'data-avatar-jid="{_ALICE}"' not in page
+
+
+def test_slow_picture_lookup_is_given_up_on(client, monkeypatch):
+    async def hang(_jid):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(avatars, "_TIMEOUT_SECONDS", 0.01)
+    client.bridge.get_avatar_url.side_effect = hang
+    r = client.post("/chats/avatars.json", json={"jids": [_ALICE]})
+    assert r.status_code == 200
+    assert r.json() == {}
+
+
+@pytest.mark.parametrize(
+    "body", [[], {}, {"jids": "x"}, {"jids": [1]}, {"jids": ["a"] * (avatars.BATCH_LIMIT + 1)}]
+)
+def test_avatars_rejects_bad_requests(client, body):
+    assert client.post("/chats/avatars.json", json=body).status_code == 400
+    client.bridge.get_avatar_url.assert_not_awaited()
