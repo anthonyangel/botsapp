@@ -213,6 +213,10 @@ class TagResult(BaseModel):
     status: str
 
 
+class TagAliases(BaseModel):
+    groups: list[list[str]] = Field(description="Each list is names that mean the same tag")
+
+
 def _page(rows: list[Any], limit: int, offset: int) -> dict[str, Any]:
     """Trim a limit+1 fetch to ``limit`` items and say where the next page starts.
 
@@ -1537,6 +1541,82 @@ async def update_tags(
         return TagUpdate(updated=updated)
     except Exception as exc:
         raise _fail("update_tags", exc) from exc
+
+
+# ── Tag aliases (docs/decisions/0045) ────────────────────────────────────
+# Per person, not per account, so these need no scope: only the caller's email.
+
+
+async def _tag_aliases(viewer: str) -> TagAliases:
+    assert state.db is not None
+    return TagAliases(groups=await state.db.list_tag_aliases(viewer))
+
+
+@mcp.tool(title="List tag aliases", tags={"metadata", "local"}, annotations=_READ_LOCAL)
+async def list_tag_aliases() -> TagAliases:
+    """List the tag names the user treats as the same, e.g. "BA" and "Bnei Akiva".
+
+    Searching by ``tags`` already includes aliases, so there is no need to call
+    this before a search.
+    """
+    try:
+        return await _tag_aliases(caller_email())
+    except Exception as exc:
+        raise _fail("list_tag_aliases", exc) from exc
+
+
+@mcp.tool(
+    title="Add tag alias",
+    tags={"edit", "metadata", "local"},
+    annotations=_WRITE_LOCAL_IDEMPOTENT,
+)
+async def add_tag_alias(tag: str, alias: str) -> TagAliases:
+    """Make two tag names mean the same thing when searching by tag.
+
+    Use it when the user says one name is another's short form or other name.
+    It works both ways and on all their accounts. No chat's tags are changed.
+    If either name already has aliases, the two sets are merged.
+
+    Args:
+        tag: A tag name, e.g. "Bnei Akiva".
+        alias: Another name for it, e.g. "BA".
+
+    Returns:
+        ``groups``, every set of aliases now defined.
+    """
+    try:
+        assert state.db is not None
+        viewer = caller_email()
+        try:
+            await state.db.add_tag_alias(viewer, tag, alias)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        return await _tag_aliases(viewer)
+    except Exception as exc:
+        raise _fail("add_tag_alias", exc) from exc
+
+
+@mcp.tool(
+    title="Remove tag alias",
+    tags={"edit", "metadata", "local"},
+    annotations=_WRITE_LOCAL_IDEMPOTENT,
+)
+async def remove_tag_alias(name: str) -> TagAliases:
+    """Stop a tag name being an alias of any other. No chat's tags are changed.
+
+    Args:
+        name: The name to separate from its aliases (case doesn't matter).
+
+    Returns:
+        ``groups``, every set of aliases still defined.
+    """
+    try:
+        assert state.db is not None
+        viewer = caller_email()
+        await state.db.remove_tag_alias(viewer, name)
+        return await _tag_aliases(viewer)
+    except Exception as exc:
+        raise _fail("remove_tag_alias", exc) from exc
 
 
 # ── Prompts (docs/decisions/0043) ────────────────────────────────────────

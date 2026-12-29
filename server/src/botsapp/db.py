@@ -15,8 +15,10 @@ admin UI calls and nothing in ``tools.py`` does, so a chat can never allow
 itself.
 """
 
+import asyncio
 import json
 import logging
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +30,15 @@ logger = logging.getLogger(__name__)
 
 # Groups carrying this tag are the ones in the daily digest (docs/decisions/0041).
 DIGEST_TAG = "digest"
+MAX_TAG_NAME = 100
 
 
 class DatabaseManager:
     def __init__(self, db_path: str) -> None:
         self._db_path = db_path
         self._conn: aiosqlite.Connection | None = None
+        # An alias edit reads groups then writes them; two at once must not interleave.
+        self._alias_lock = asyncio.Lock()
 
     async def connect(self) -> aiosqlite.Connection:
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -68,6 +73,7 @@ class DatabaseManager:
         await self._add_missing_account_columns()
         await queries.create_grants_table(self.connection)
         await queries.create_chat_access_table(self.connection)
+        await queries.create_tag_aliases_table(self.connection)
         await self._drop_adopted_legacy_tables()
         await self.connection.commit()
 
@@ -184,6 +190,7 @@ class DatabaseManager:
             raise ValueError(f"{email} still owns {owned['n']} account(s)")
         await queries.delete_user_grants(self.connection, email=email)
         await queries.delete_user_chat_access(self.connection, email=email)
+        await queries.delete_user_tag_aliases(self.connection, email=email)
         await queries.delete_user(self.connection, email=email)
         await self.connection.commit()
 
@@ -382,7 +389,7 @@ class DatabaseManager:
         viewer = self._normalize_email(viewer_email)
         if not await self.has_account_access(account_id, viewer):
             return []
-        wanted = {t.casefold() for t in tags}
+        wanted = await self._with_aliases(viewer, {t.casefold() for t in tags})
         rows = [
             self._row_to_dict(r)
             async for r in queries.list_chat_access_rows(
@@ -394,6 +401,71 @@ class DatabaseManager:
             r["name"] = r["jid"]
         matches.sort(key=lambda r: r["updated_at"], reverse=True)
         return matches
+
+    # ── Tag aliases (docs/decisions/0045) ────────────────────────────────
+    # Per person, across their accounts. They widen tag searches only; the tags
+    # stored on chats are never rewritten.
+
+    async def _alias_rows(self, viewer: str) -> list[dict[str, Any]]:
+        return [
+            dict(r) async for r in queries.list_tag_alias_rows(self.connection, viewer_email=viewer)
+        ]
+
+    async def _with_aliases(self, viewer: str, keys: set[str]) -> set[str]:
+        """``keys`` (casefolded tags) plus every alias of any of them."""
+        rows = await self._alias_rows(viewer)
+        groups = {r["group_id"] for r in rows if r["name_key"] in keys}
+        return keys | {r["name_key"] for r in rows if r["group_id"] in groups}
+
+    async def list_tag_aliases(self, viewer_email: str) -> list[list[str]]:
+        """Each entry is a set of names that mean the same tag, sorted."""
+        groups: dict[str, list[str]] = {}
+        for r in await self._alias_rows(self._normalize_email(viewer_email)):
+            groups.setdefault(r["group_id"], []).append(r["name"])
+        return list(groups.values())
+
+    async def add_tag_alias(self, viewer_email: str, tag: str, alias: str) -> None:
+        """Make ``tag`` and ``alias`` mean the same. If either already has
+        aliases, the two sets are merged. Raises ValueError for unusable names."""
+        viewer = self._normalize_email(viewer_email)
+        names = [tag.strip(), alias.strip()]
+        for name in names:
+            if not name or len(name) > MAX_TAG_NAME or "," in name:
+                raise ValueError(f"A tag name needs 1-{MAX_TAG_NAME} characters and no commas.")
+            if name.casefold() == DIGEST_TAG:
+                raise ValueError(
+                    f"\"{DIGEST_TAG}\" picks the digest's groups and can't be aliased."
+                )
+        keys = [n.casefold() for n in names]
+        if keys[0] == keys[1]:
+            raise ValueError("Those are already the same tag (case doesn't matter).")
+        async with self._alias_lock:
+            known = {r["name_key"]: r["group_id"] for r in await self._alias_rows(viewer)}
+            found = [known[k] for k in keys if k in known]
+            group_id = found[0] if found else uuid.uuid4().hex
+            for other in set(found) - {group_id}:
+                await queries.merge_tag_alias_groups(
+                    self.connection, viewer_email=viewer, from_id=other, into_id=group_id
+                )
+            for key, name in zip(keys, names, strict=True):
+                await queries.add_tag_alias_name(
+                    self.connection,
+                    viewer_email=viewer,
+                    name_key=key,
+                    name=name,
+                    group_id=group_id,
+                )
+            await self.connection.commit()
+
+    async def remove_tag_alias(self, viewer_email: str, name: str) -> None:
+        """Drop ``name`` from its set of aliases. A no-op if it has none."""
+        viewer = self._normalize_email(viewer_email)
+        async with self._alias_lock:
+            await queries.delete_tag_alias_name(
+                self.connection, viewer_email=viewer, name_key=name.strip().casefold()
+            )
+            await queries.delete_lone_tag_aliases(self.connection, viewer_email=viewer)
+            await self.connection.commit()
 
     # ── Bootstrap ────────────────────────────────────────────────────────
 

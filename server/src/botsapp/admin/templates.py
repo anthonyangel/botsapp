@@ -131,6 +131,7 @@ class ChatView:
     me: str = ""
     owner: str = ""
     viewers: tuple[str, ...] = ()  # the owner's choices: themself first, then grants
+    tag_aliases: tuple[tuple[str, ...], ...] = ()  # the signed-in user's own (0045)
 
 
 _DEFAULT_CHAT_VIEW = ChatView()  # frozen, so safe as a shared default
@@ -760,6 +761,43 @@ def _new_label_form() -> str:
     </form>"""
 
 
+def _tag_aliases_section() -> str:
+    """The signed-in user's tag aliases. Hidden while editing someone else's
+    view, like tag editing: aliases are each person's own."""
+    view = chat_view.get()
+    if not view.can_tag:
+        return ""
+    rows = []
+    for group in view.tag_aliases:
+        names = "".join(
+            f'<form method="post" action="{p("/tag-aliases/remove")}" class="inline-form">'
+            f'<input type="hidden" name="name" value="{html.escape(n, quote=True)}">'
+            f'<wa-button size="s" type="submit" pill title="Remove this name">'
+            f'{html.escape(n)} <wa-icon slot="end" name="xmark" label="Remove"></wa-icon>'
+            "</wa-button></form>"
+            for n in group
+        )
+        rows.append(f'<div class="wa-cluster wa-gap-2xs">{names}</div>')
+    return f"""
+    <details>
+      <summary>Tag aliases ({len(rows)})</summary>
+      <div class="wa-stack wa-gap-s">
+        <p class="note">Names that mean the same tag to you. Asking Claude for one
+        also finds chats tagged with the others.</p>
+        {"".join(rows)}
+        <form method="post" action="{p("/tag-aliases/add")}" class="wa-cluster wa-gap-xs">
+          <wa-input size="s" name="tag" placeholder="Tag, e.g. Bnei Akiva"
+                    aria-label="Tag" maxlength="100" required
+                    style="--wa-form-control-required-content: ''"></wa-input>
+          <wa-input size="s" name="alias" placeholder="Also called, e.g. BA"
+                    aria-label="Alias" maxlength="100" required
+                    style="--wa-form-control-required-content: ''"></wa-input>
+          <wa-button size="s" type="submit">Add alias</wa-button>
+        </form>
+      </div>
+    </details>"""
+
+
 def _direct_chat_row(row: dict[str, Any]) -> str:
     jid = row["jid"]
     name = row.get("name") or jid
@@ -1309,6 +1347,7 @@ def browse_page(
     body = f"""
     {_chat_header()}
     {_new_label_form()}
+    {_tag_aliases_section()}
     <p>
       Toggling "Visible to MCP" is the actual privacy boundary — Claude cannot see a
       chat, its messages, or its metadata until it's on here.

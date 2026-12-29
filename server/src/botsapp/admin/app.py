@@ -419,6 +419,7 @@ async def chats_index(request: Request) -> Response:
             me=access.me,
             owner=access.owner,
             viewers=(access.me, *grants) if access.is_owner else (),
+            tag_aliases=tuple(tuple(g) for g in await state.db.list_tag_aliases(access.me)),
         )
     )
     try:
@@ -593,6 +594,27 @@ async def save_digest(request: Request) -> Response:
     return RedirectResponse(url=f"{p('/digest')}?saved=1", status_code=303)
 
 
+async def add_tag_alias(request: Request) -> Response:
+    """Aliases are the signed-in user's own (docs/decisions/0045): there is no
+    ``?viewer=``, so an owner can't edit someone else's."""
+    assert state.db is not None
+    form = await request.form()
+    try:
+        await state.db.add_tag_alias(
+            request.state.user["email"], _form_str(form, "tag"), _form_str(form, "alias")
+        )
+    except ValueError as exc:
+        return PlainTextResponse(str(exc), status_code=400)
+    return RedirectResponse(url=p("/chats"), status_code=303)
+
+
+async def remove_tag_alias(request: Request) -> Response:
+    assert state.db is not None
+    form = await request.form()
+    await state.db.remove_tag_alias(request.state.user["email"], _form_str(form, "name"))
+    return RedirectResponse(url=p("/chats"), status_code=303)
+
+
 app = Starlette(
     routes=[
         Route(p("/"), accounts.session_index),
@@ -602,6 +624,8 @@ app = Starlette(
         Route(p("/chats/{jid}/metadata"), save_metadata, methods=["POST"]),
         Route(p("/chats/{jid}/labels"), save_labels, methods=["POST"]),
         Route(p("/labels/create"), create_label, methods=["POST"]),
+        Route(p("/tag-aliases/add"), add_tag_alias, methods=["POST"]),
+        Route(p("/tag-aliases/remove"), remove_tag_alias, methods=["POST"]),
         Route(p("/digest"), digest_index),
         Route(p("/digest"), save_digest, methods=["POST"]),
         Route(p("/users"), users.users_index),

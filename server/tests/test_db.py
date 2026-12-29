@@ -361,3 +361,66 @@ async def test_two_processes_migrating_an_old_database_at_once_both_succeed(tmp_
         results = await asyncio.gather(a.ensure_schema(), b.ensure_schema(), return_exceptions=True)
         await asyncio.gather(a.close(), b.close())
         assert [r for r in results if isinstance(r, Exception)] == []
+
+
+# ── tag aliases (0045) ───────────────────────────────────────────────────────
+
+
+async def _tagged(db: DatabaseManager, viewer: str, jid: str, tag: str) -> None:
+    await db.set_chat_access_allowed("default", viewer, jid, True, acting_email="me@example.com")
+    await db.upsert_chat_access_tags("default", viewer, jid, [tag])
+
+
+async def _found(db: DatabaseManager, viewer: str, tag: str) -> set[str]:
+    return {r["jid"] for r in await db.search_by_tags_for("default", viewer, [tag])}
+
+
+async def test_a_tag_search_matches_aliases_both_ways(db: DatabaseManager):
+    await _two_users(db)
+    await _tagged(db, "me@example.com", "a@g.us", "BA")
+    await _tagged(db, "me@example.com", "b@g.us", "Bnei Akiva")
+    await db.add_tag_alias("me@example.com", " Bnei Akiva ", "BA")
+    both = {"a@g.us", "b@g.us"}
+    assert await _found(db, "me@example.com", "ba") == both
+    assert await _found(db, "me@example.com", "BNEI AKIVA") == both
+
+
+async def test_aliases_are_each_persons_own(db: DatabaseManager):
+    await _two_users(db)
+    await db.grant_account("default", "her@example.com")
+    await _tagged(db, "her@example.com", "a@g.us", "BA")
+    await db.add_tag_alias("me@example.com", "Bnei Akiva", "BA")
+    assert await _found(db, "her@example.com", "Bnei Akiva") == set()
+    assert await db.list_tag_aliases("her@example.com") == []
+
+
+async def test_alias_sets_merge_and_shrink(db: DatabaseManager):
+    await _two_users(db)
+    me = "me@example.com"
+    await db.add_tag_alias(me, "Bnei Akiva", "BA")
+    await db.add_tag_alias(me, "Snif", "Branch")
+    await db.add_tag_alias(me, "ba", "snif")
+    assert await db.list_tag_aliases(me) == [["BA", "Bnei Akiva", "Branch", "Snif"]]
+    for name in ("Branch", "SNIF"):
+        await db.remove_tag_alias(me, name)
+    assert await db.list_tag_aliases(me) == [["BA", "Bnei Akiva"]]
+    await db.remove_tag_alias(me, "BA")  # one name alone is not an alias
+    assert await db.list_tag_aliases(me) == []
+
+
+@pytest.mark.parametrize(
+    ("tag", "alias"),
+    [("BA", "ba"), ("BA", " "), ("BA", "a,b"), ("BA", "x" * 101), ("Digest", "daily")],
+)
+async def test_unusable_alias_names_are_refused(db: DatabaseManager, tag: str, alias: str):
+    await _two_users(db)
+    with pytest.raises(ValueError):
+        await db.add_tag_alias("me@example.com", tag, alias)
+    assert await db.list_tag_aliases("me@example.com") == []
+
+
+async def test_removing_a_user_drops_their_aliases(db: DatabaseManager):
+    await _two_users(db)
+    await db.add_tag_alias("her@example.com", "Bnei Akiva", "BA")
+    await db.remove_user("her@example.com")
+    assert await db.list_tag_aliases("her@example.com") == []

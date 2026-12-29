@@ -264,3 +264,23 @@ async def test_accounts_page_links_each_viewer_to_their_chat_choices(client, sha
     _as(client, SAM)
     page = client.get("/").text
     assert "Choose chats" in page and "viewer%3Dher%40example.com" in page
+
+
+# ── tag aliases (0045) ───────────────────────────────────────────────────────
+
+
+async def test_aliases_are_added_and_removed_for_the_signed_in_user_only(client, shared):
+    assert state.db is not None
+    _as(client, HER)
+    r = _post(client, f"/tag-aliases/add?viewer={SAM}", tag="Bnei Akiva", alias="BA")
+    assert r.status_code == 303
+    assert await state.db.list_tag_aliases(HER) == [["BA", "Bnei Akiva"]]
+    assert await state.db.list_tag_aliases(SAM) == []
+    assert "Bnei Akiva" in client.get("/chats").text
+    assert _post(client, "/tag-aliases/remove", name="BA").status_code == 303
+    assert await state.db.list_tag_aliases(HER) == []
+
+
+async def test_an_unusable_alias_is_refused(client, shared):
+    _as(client, HER)
+    assert _post(client, "/tag-aliases/add", tag="BA", alias="ba").status_code == 400

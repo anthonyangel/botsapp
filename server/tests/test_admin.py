@@ -74,6 +74,7 @@ def client(monkeypatch):
         state.db.list_users = AsyncMock(return_value=[{"email": "admin@example.com"}])
         state.db.get_account = AsyncMock(return_value=primary)
         state.db.list_grants = AsyncMock(return_value=[])
+        state.db.list_tag_aliases = AsyncMock(return_value=[])
 
         async def _bridge(_request):
             return bridge
