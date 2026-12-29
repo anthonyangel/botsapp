@@ -36,7 +36,8 @@ def _client_and_bucket():
     if not (bucket and access_key and secret_key and endpoint):
         return None, None
 
-    import boto3  # local import: only needed on this opt-in path
+    import boto3  # local imports: only needed on this opt-in path
+    from botocore.config import Config
 
     client = boto3.client(
         "s3",
@@ -44,6 +45,8 @@ def _client_and_bucket():
         aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
         region_name=os.environ.get("AWS_REGION", "auto"),
+        # Tigris's recommended style: the bucket is part of the hostname.
+        config=Config(s3={"addressing_style": "virtual"}),
     )
     return client, bucket
 

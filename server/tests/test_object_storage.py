@@ -9,7 +9,7 @@ this project's default for HTTP mocking).
 """
 
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from botsapp.object_storage import open_object, upload
 
@@ -51,7 +51,9 @@ async def test_uploads_and_returns_the_key(monkeypatch):
         aws_access_key_id="test-key-id",
         aws_secret_access_key="test-secret",
         region_name="auto",
+        config=ANY,
     )
+    assert mock_boto3_client.call_args.kwargs["config"].s3 == {"addressing_style": "virtual"}
     put_kwargs = mock_client.put_object.call_args.kwargs
     assert put_kwargs["Bucket"] == "test-bucket"
     assert put_kwargs["Body"] == b"fake-bytes"
