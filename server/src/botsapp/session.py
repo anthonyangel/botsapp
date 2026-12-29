@@ -1,13 +1,11 @@
 """
 Shared WhatsApp session connect/status orchestration.
 
-Used by the admin UI's session page (admin/app.py, a plain browser page
-reachable only over the private network), the only place session/pairing
-happens now. This used to also back an MCP-reachable
-whatsapp_session/whatsapp_session_poll tool pair, removed as redundant once
-the admin UI covered it. Kept as its own module regardless, since a second
-consumer could come back later and this check-then-maybe-connect logic
-shouldn't live inside admin/app.py itself.
+Used by the admin UI's Session page, behind its own login (docs/decisions/0028),
+which is the only place connecting and pairing happen. The MCP server can read
+the connection state (tools.get_connection_status, docs/decisions/0040) but has
+no way to change it. Kept as its own module so this check-then-maybe-connect
+logic doesn't live inside admin/app.py itself.
 
 Genuinely bridge-agnostic: every bridge-specific detail (error string
 formats, the exact multi-step dance a bridge needs to start a session and
@@ -27,9 +25,9 @@ logger = logging.getLogger(__name__)
 async def connect_or_get_status(bridge: Bridge) -> SessionStatus:
     """Check current WhatsApp session status; connect if not already
     connected. Never raises — every failure mode is captured in
-    ``SessionStatus.errors`` instead, since both callers (an MCP tool, a
-    plain HTTP page) want a renderable result rather than an exception to
-    handle themselves.
+    ``SessionStatus.errors`` instead, since the caller (a plain HTTP
+    page) wants a renderable result rather than an exception to
+    handle itself.
     """
     status = await bridge.get_session_status()
 

@@ -69,9 +69,9 @@ Fly binds loopback-only instead of the public interface.
   per-(account, viewer) `chat_access` (tags + `is_allowed`) — not chat/message history, that's
   `MessageStore`'s job. Shared file, WAL mode, read by both processes
   ([0007](../docs/decisions/0007-sqlite-for-metadata-store.md)).
-- `session.py` — WhatsApp session/QR pairing logic, called from both
-  `tools.whatsapp_session` and the admin UI's per-account pairing controls — kept in one
-  place so the two surfaces can't drift.
+- `session.py` — WhatsApp session/QR pairing logic for the admin UI's per-account pairing
+  controls, the only place pairing happens. MCP can only read a coarse connection state
+  ([0040](../docs/decisions/0040-mcp-reads-connection-state.md)).
 - `tools.py` — the `@mcp.tool()`-decorated MCP tools. Every tool that
   mutates WhatsApp state is tagged `"outbound"`; `app.py` wires
   `restrict_tag("outbound", scopes=["whatsapp:send"])` against a scope no

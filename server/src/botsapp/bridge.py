@@ -14,7 +14,13 @@ only ever see these dataclasses.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
+
+# Whether the bridge can serve reads right now, coarse enough to show to an MCP
+# caller: no QR code, phone number or bridge error text (docs/decisions/0040).
+ConnectionState = Literal[
+    "connected", "starting", "needs_pairing", "disconnected", "failed", "unreachable", "unknown"
+]
 
 
 @dataclass
@@ -104,6 +110,10 @@ class Bridge(Protocol):
 
     # ── Session / pairing ────────────────────────────────────────────────
     async def get_session_status(self) -> SessionStatus: ...
+    async def get_connection_state(self) -> ConnectionState:
+        """Read-only and prompt: never connects, restarts or fetches a QR. Never raises."""
+        ...
+
     async def connect(self) -> SessionStatus: ...
     async def disconnect(self) -> SendResult: ...
     async def request_pairing_code(self, phone: str) -> str:

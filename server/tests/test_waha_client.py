@@ -13,6 +13,7 @@ aiohttp's internal object shapes the way a monkeypatch-based mock would.
 """
 
 import base64
+import json
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
@@ -1323,3 +1324,45 @@ async def test_pairing_code_surfaces_a_waha_refusal(client, aresponses, fast_pai
     )
     with pytest.raises(PairingError, match="didn't issue a pairing code"):
         await client.request_pairing_code("972581234567")
+
+
+@pytest.mark.parametrize(
+    ("http_status", "waha_status", "expected"),
+    [
+        (200, "WORKING", "connected"),
+        (200, "STARTING", "starting"),
+        (200, "SCAN_QR_CODE", "needs_pairing"),
+        (200, "STOPPED", "disconnected"),
+        (200, "FAILED", "failed"),
+        (200, "SOMETHING_NEW", "unknown"),
+        (404, "", "disconnected"),
+        (401, "", "unknown"),
+        (502, "", "unreachable"),
+    ],
+)
+async def test_get_connection_state(client, aresponses, http_status, waha_status, expected):
+    # One mocked request only: no QR fetch, restart or STARTING wait.
+    aresponses.add(
+        response=aresponses.Response(
+            status=http_status,
+            text=json.dumps({"status": waha_status}),
+            content_type="application/json",
+        )
+    )
+    assert await client.get_connection_state() == expected
+
+
+async def test_get_connection_state_unreachable():
+    client = WAHAClient("http://127.0.0.1:1", "key")
+    try:
+        assert await client.get_connection_state() == "unreachable"
+    finally:
+        await client.close()
+
+
+async def test_search_messages_raises_when_every_fetch_fails(client, aresponses):
+    aresponses.add(
+        response=aresponses.Response(status=422, text="{}", content_type="application/json")
+    )
+    with pytest.raises(RuntimeError):
+        await client.search_messages(query="x", jid="1@s.whatsapp.net")
