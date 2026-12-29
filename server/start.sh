@@ -16,12 +16,15 @@ case "$(printf '%s' "${LOCAL_DEV_DISABLE_AUTH:-}" | tr '[:upper:]' '[:lower:]')"
     ;;
 esac
 
+# --no-sync: the image is already synced at build time. Without it every boot
+# reinstalls and recompiles before either backend listens.
+
 # admin-ui: unchanged from pre-0028 — bound to :: (not 0.0.0.0) because it's
 # reached two ways on the same Machine: `fly proxy` over the real 6PN IPv6
 # interface (confirmed live: 127.0.0.1:8100 refused, ::1:8100 OK, after a
 # same-machine IPv6-only regression broke public login), and now also the
 # Caddy proxy below, over ::1. Don't "simplify" this to 0.0.0.0.
-uv run uvicorn botsapp.admin_main:app --host :: --port 8100 &
+uv run --no-sync uvicorn botsapp.admin_main:app --host :: --port 8100 &
 ADMIN_PID=$!
 
 # mcp-server: no longer Fly's public [http_service] target (that's Caddy,
@@ -33,7 +36,7 @@ ADMIN_PID=$!
 # can't reach other sessions or send. Both processes share one environment on
 # Fly, so withhold it from this one only; admin-ui, started above, keeps it for
 # session lifecycle and key management.
-env -u WAHA_API_KEY uv run uvicorn botsapp.main:app --host 127.0.0.1 --port 8001 &
+env -u WAHA_API_KEY uv run --no-sync uvicorn botsapp.main:app --host 127.0.0.1 --port 8001 &
 MCP_PID=$!
 
 # Before 0028, mcp-server was execed as PID 1, so Fly's health checks and

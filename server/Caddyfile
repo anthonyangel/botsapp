@@ -9,6 +9,15 @@
 	admin off
 }
 
+# Caddy is listening several seconds before the backends are after a restart.
+# Hold a request until its backend accepts the connection instead of answering
+# 502. Only a failed connection (or a failed GET) is retried, so a POST is
+# never sent twice.
+(wait_for_backend) {
+	lb_try_duration 30s
+	lb_try_interval 250ms
+}
+
 :8000 {
 	# Both forms: Starlette's own routes are registered as e.g. /admin/
 	# (trailing slash, its own redirect_slashes handles the bare /admin
@@ -16,9 +25,13 @@
 	# all, falling through to mcp-server below. Match both explicitly.
 	@admin path /admin /admin/*
 	handle @admin {
-		reverse_proxy [::1]:8100
+		reverse_proxy [::1]:8100 {
+			import wait_for_backend
+		}
 	}
 	handle {
-		reverse_proxy 127.0.0.1:8001
+		reverse_proxy 127.0.0.1:8001 {
+			import wait_for_backend
+		}
 	}
 }
